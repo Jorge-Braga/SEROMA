@@ -244,38 +244,38 @@ mod tests {
     #[test]
     fn infers_bpm_and_key_for_midi_and_sample_naming_patterns() {
         let (b1, k1) =
-            infer_bpm_and_key_from_path(Path::new(r"B:\Midi\Chords\Retro_104_F#min_Prog.mid"));
+            infer_bpm_and_key_from_path(Path::new("Midi/Chords/Retro_104_F#min_Prog.mid"));
         assert_eq!(b1, Some(104.0));
         assert_eq!(k1.as_deref(), Some("F#m"));
 
         let (b2, k2) =
-            infer_bpm_and_key_from_path(Path::new(r"B:\Midi\128bpm\Soul_Keys_(Am).mid"));
+            infer_bpm_and_key_from_path(Path::new("Midi/128bpm/Soul_Keys_(Am).mid"));
         assert_eq!(b2, Some(128.0));
         assert_eq!(k2.as_deref(), Some("Am"));
 
         let (b3, k3) =
-            infer_bpm_and_key_from_path(Path::new(r"B:\Midi\Drums\Groove [96 bpm] G min.mid"));
+            infer_bpm_and_key_from_path(Path::new("Midi/Drums/Groove [96 bpm] G min.mid"));
         assert_eq!(b3, Some(96.0));
         assert_eq!(k3.as_deref(), Some("Gm"));
 
         // Padroes reais encontrados em B:\Midi (Cymatics, free-midi-progressions, Diginoiz)
         let (_, k4) = infer_bpm_and_key_from_path(Path::new(
-            r"B:\Midi\Cymatics - Essential MIDI Collection\Vol 1\Cymatics - Essential MIDI 14 - D# Min.mid",
+            "Midi/Cymatics - Essential MIDI Collection/Vol 1/Cymatics - Essential MIDI 14 - D# Min.mid",
         ));
         assert_eq!(k4.as_deref(), Some("D#m"));
 
         let (_, k5) = infer_bpm_and_key_from_path(Path::new(
-            r"B:\Midi\free-midi-progressions-20230106\Major\A - bIII V7 I.mid",
+            "Midi/free-midi-progressions-20230106/Major/A - bIII V7 I.mid",
         ));
         assert_eq!(k5.as_deref(), Some("A"));
 
         let (_, k6) = infer_bpm_and_key_from_path(Path::new(
-            r"B:\Midi\free-midi-progressions-20230106\Minor\F# - i iv v.mid",
+            "Midi/free-midi-progressions-20230106/Minor/F# - i iv v.mid",
         ));
         assert_eq!(k6.as_deref(), Some("F#m"));
 
         let (b7, k7) = infer_bpm_and_key_from_path(Path::new(
-            r"B:\Midi\Diginoiz - Pop Midi Chords\MIDI_Files\10_chl_130_D.mid",
+            "Midi/Diginoiz - Pop Midi Chords/MIDI_Files/10_chl_130_D.mid",
         ));
         assert_eq!(b7, Some(130.0));
         assert_eq!(k7.as_deref(), Some("D"));
