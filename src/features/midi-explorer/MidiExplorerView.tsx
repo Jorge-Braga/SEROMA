@@ -371,7 +371,12 @@ export function MidiExplorerView() {
             <IconButton
               variant="midi"
               disabled={!snapshot}
-              onMouseDown={() => void handleDragToDaw()}
+              onMouseDown={(e) => {
+                if (e.button !== 0) return;
+                e.preventDefault();
+                void handleDragToDaw();
+              }}
+              onDragStart={(e) => e.preventDefault()}
               label="Arrastar DAW"
             >
               <GripVertical size={14} />

@@ -96,6 +96,40 @@ export function SampleBrowserView() {
   const [openAddMenuFor, setOpenAddMenuFor] = useState<number | null>(null);
   const [openMoreMenuFor, setOpenMoreMenuFor] = useState<number | null>(null);
 
+  const startRowDragListener = useCallback(
+    (event: React.MouseEvent, filePath: string) => {
+      if (event.button !== 0) return;
+      const target = event.target as HTMLElement | null;
+      if (target && target.closest('input, button')) return;
+
+      const startX = event.clientX;
+      const startY = event.clientY;
+      let triggered = false;
+
+      const onMove = (moveEvent: MouseEvent) => {
+        if (triggered) return;
+        const dx = moveEvent.clientX - startX;
+        const dy = moveEvent.clientY - startY;
+        if (Math.hypot(dx, dy) >= 6) {
+          triggered = true;
+          cleanup();
+          void ipcClient.dragSampleToDaw(filePath).catch((err) => {
+            showToast({ message: String(err), tone: 'error' });
+          });
+        }
+      };
+
+      const cleanup = () => {
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', cleanup);
+      };
+
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', cleanup);
+    },
+    [showToast],
+  );
+
   const [transport, setTransport] = useState<SampleTransportState>({
     audition_active: false,
     selected_index: null,
@@ -687,6 +721,8 @@ export function SampleBrowserView() {
                   aria-selected={isSelected}
                   className="seroma-sample-row-modern"
                   data-selected={isSelected}
+                  onMouseDown={(e) => startRowDragListener(e, item.path)}
+                  onDragStart={(e) => e.preventDefault()}
                   onClick={() => void handlePlayItem(idx, item)}
                 >
                   <div className="seroma-row-lead">

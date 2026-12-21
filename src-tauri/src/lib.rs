@@ -296,8 +296,19 @@ fn sample_update_metadata_batch(
 }
 
 #[tauri::command]
-fn sample_drag_to_daw(path: String) -> AppResult<DragOutcome> {
-    start_native_file_drag(Path::new(&path))
+async fn sample_drag_to_daw(
+    app: tauri::AppHandle,
+    path: String,
+) -> AppResult<DragOutcome> {
+    let (tx, rx) = std::sync::mpsc::channel::<AppResult<DragOutcome>>();
+    app.run_on_main_thread(move || {
+        let res = start_native_file_drag(Path::new(&path));
+        let _ = tx.send(res);
+    })
+    .map_err(|e| AppError::Internal(format!("Falha ao despachar drag na UI thread: {e}")))?;
+
+    rx.recv()
+        .map_err(|_| AppError::Internal("Canal de drag-and-drop interrompido".into()))?
 }
 
 // ============================================================================
@@ -595,7 +606,10 @@ fn midi_redo(state: State<'_, AppState>) -> AppResult<MidiEditorSnapshot> {
 }
 
 #[tauri::command]
-fn midi_drag_to_daw(state: State<'_, AppState>) -> AppResult<(DragOutcome, MidiEditorSnapshot)> {
+async fn midi_drag_to_daw(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<(DragOutcome, MidiEditorSnapshot)> {
     let (staged_path, snap) = {
         let mut guard = state
             .midi_editor
@@ -608,7 +622,16 @@ fn midi_drag_to_daw(state: State<'_, AppState>) -> AppResult<(DragOutcome, MidiE
         (path, editor.snapshot())
     };
 
-    let outcome = start_native_file_drag(&staged_path)?;
+    let (tx, rx) = std::sync::mpsc::channel::<AppResult<DragOutcome>>();
+    app.run_on_main_thread(move || {
+        let res = start_native_file_drag(&staged_path);
+        let _ = tx.send(res);
+    })
+    .map_err(|e| AppError::Internal(format!("Falha ao despachar drag MIDI na UI thread: {e}")))?;
+
+    let outcome = rx
+        .recv()
+        .map_err(|_| AppError::Internal("Canal de drag-and-drop MIDI interrompido".into()))??;
     Ok((outcome, snap))
 }
 
