@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 use crate::shared::error::AppResult;
 
-pub const LATEST_SCHEMA_VERSION: i64 = 3;
+pub const LATEST_SCHEMA_VERSION: i64 = 4;
 
 pub fn run_migrations(conn: &mut Connection) -> AppResult<i64> {
     conn.execute_batch(
@@ -229,6 +229,89 @@ pub fn run_migrations(conn: &mut Connection) -> AppResult<i64> {
 
         tx.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (3, datetime('now'))",
+            [],
+        )?;
+        tx.commit()?;
+    }
+
+    if current < 4 {
+        let tx = conn.transaction()?;
+        let has_manual_assignments: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM sample_categories",
+            [],
+            |row| row.get(0),
+        )?;
+
+        if has_manual_assignments == 0 {
+            tx.execute("DELETE FROM virtual_categories", [])?;
+
+            type CategoryEntry = (&'static str, &'static str);
+            type FamilySeed = (&'static str, &'static str, &'static [CategoryEntry]);
+
+            let families: &[FamilySeed] = &[
+                (
+                    "Drums",
+                    "instrument",
+                    &[
+                        ("Kick", "instrument"),
+                        ("Snare", "instrument"),
+                        ("Hi-Hat", "instrument"),
+                        ("Clap", "instrument"),
+                        ("Perc", "instrument"),
+                        ("Drum Loops", "sample_type"),
+                    ],
+                ),
+                (
+                    "Cordas",
+                    "instrument",
+                    &[
+                        ("Bass", "instrument"),
+                        ("Guitar", "instrument"),
+                        ("Violão", "instrument"),
+                        ("Strings", "instrument"),
+                    ],
+                ),
+                (
+                    "Teclas & Synth",
+                    "instrument",
+                    &[
+                        ("Piano / Rhodes", "instrument"),
+                        ("Synth", "instrument"),
+                        ("Organ", "instrument"),
+                    ],
+                ),
+                (
+                    "Metais & Sopros",
+                    "instrument",
+                    &[
+                        ("Brass / Horns", "instrument"),
+                        ("Sax / Flute", "instrument"),
+                    ],
+                ),
+                (
+                    "Vocais & FX",
+                    "sample_type",
+                    &[("Vocals", "instrument"), ("FX", "sample_type")],
+                ),
+            ];
+
+            for (family_name, family_kind, children) in families {
+                tx.execute(
+                    "INSERT INTO virtual_categories (parent_id, name, kind) VALUES (NULL, ?1, ?2)",
+                    rusqlite::params![family_name, family_kind],
+                )?;
+                let parent_id = tx.last_insert_rowid();
+                for (child_name, child_kind) in *children {
+                    tx.execute(
+                        "INSERT INTO virtual_categories (parent_id, name, kind) VALUES (?1, ?2, ?3)",
+                        rusqlite::params![parent_id, child_name, child_kind],
+                    )?;
+                }
+            }
+        }
+
+        tx.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (4, datetime('now'))",
             [],
         )?;
         tx.commit()?;

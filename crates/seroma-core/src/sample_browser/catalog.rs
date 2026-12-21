@@ -484,7 +484,7 @@ mod tests {
     }
 
     #[test]
-    fn default_musical_folders_v003_filter_kick_bass_and_parent_drums() {
+    fn default_musical_folders_v004_filter_drums_and_cordas_families() {
         let dir = tempdir().expect("tempdir");
         let storage = Storage::open(&dir.path().join("seroma.db")).expect("db");
 
@@ -492,12 +492,15 @@ mod tests {
         let drums = cats.iter().find(|c| c.name == "Drums").expect("Drums seed");
         let kick = cats.iter().find(|c| c.name == "Kick").expect("Kick seed");
         let snare = cats.iter().find(|c| c.name == "Snare").expect("Snare seed");
+        let cordas = cats.iter().find(|c| c.name == "Cordas").expect("Cordas seed");
         let guitar = cats.iter().find(|c| c.name == "Guitar").expect("Guitar seed");
         let bass = cats.iter().find(|c| c.name == "Bass").expect("Bass seed");
+        let violao = cats.iter().find(|c| c.name == "Violão").expect("Violão seed");
         assert_eq!(kick.parent_id, Some(drums.id));
         assert_eq!(snare.parent_id, Some(drums.id));
-        assert_eq!(guitar.parent_id, None);
-        assert_eq!(bass.parent_id, None);
+        assert_eq!(guitar.parent_id, Some(cordas.id));
+        assert_eq!(bass.parent_id, Some(cordas.id));
+        assert_eq!(violao.parent_id, Some(cordas.id));
 
         let lib = dir.path().join("Kit");
         std::fs::create_dir_all(&lib).expect("kit dir");
@@ -516,6 +519,11 @@ mod tests {
             encode_wav_pcm16(&vec![0.3; 2205], 44_100, 1),
         )
         .expect("guitar");
+        std::fs::write(
+            lib.join("Bossa_Violao_Nylon.wav"),
+            encode_wav_pcm16(&vec![0.3; 2205], 44_100, 1),
+        )
+        .expect("violao");
         scan_sample_folder(&storage, &lib).expect("scan");
 
         let kicks = query_samples(
@@ -538,14 +546,24 @@ mod tests {
         .expect("drums");
         assert_eq!(all_drums.len(), 2);
 
-        let guitars = query_samples(
+        let all_cordas = query_samples(
             &storage,
             &SampleQueryFilter {
-                category_id: Some(guitar.id),
+                category_id: Some(cordas.id),
                 ..Default::default()
             },
         )
-        .expect("guitars");
-        assert_eq!(guitars.len(), 1);
+        .expect("cordas");
+        assert_eq!(all_cordas.len(), 2);
+
+        let violoes = query_samples(
+            &storage,
+            &SampleQueryFilter {
+                category_id: Some(violao.id),
+                ..Default::default()
+            },
+        )
+        .expect("violao");
+        assert_eq!(violoes.len(), 1);
     }
 }

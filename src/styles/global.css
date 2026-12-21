@@ -722,7 +722,8 @@ select:focus-visible,
 }
 
 .seroma-tree-row:hover .seroma-tree-actions,
-.seroma-tree-row[data-selected='true'] .seroma-tree-actions {
+.seroma-tree-row[data-selected='true'] .seroma-tree-actions,
+.seroma-cat-row:hover .seroma-tree-actions {
   opacity: 1;
 }
 

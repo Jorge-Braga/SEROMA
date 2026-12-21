@@ -11,6 +11,7 @@ import {
   Search,
   Square,
   Star,
+  Trash2,
 } from 'lucide-react';
 import { ipcClient } from '../../shared/ipc/client';
 import {
@@ -87,7 +88,7 @@ export function SampleBrowserView() {
         if (Object.keys(prev).length > 0) return prev;
         const initial: Record<number, boolean> = {};
         for (const c of cats) {
-          if (c.name === 'Drums') initial[c.id] = true;
+          if (c.name === 'Drums' || c.name === 'Cordas') initial[c.id] = true;
         }
         return initial;
       });
@@ -326,14 +327,28 @@ export function SampleBrowserView() {
                       label={`+${selectedIds.length}`}
                     />
                   ) : (
-                    <button
-                      type="button"
-                      className="seroma-tree-action-btn"
-                      title={`Criar subpasta em ${cat.name}`}
-                      onClick={() => setNewCategoryParentId(cat.id)}
-                    >
-                      <FolderPlus size={11} />
-                    </button>
+                    <div className="seroma-tree-actions">
+                      <button
+                        type="button"
+                        className="seroma-tree-action-btn"
+                        title={`Criar subpasta em ${cat.name}`}
+                        onClick={() => setNewCategoryParentId(cat.id)}
+                      >
+                        <FolderPlus size={11} />
+                      </button>
+                      <button
+                        type="button"
+                        className="seroma-tree-action-btn"
+                        title={`Remover pasta ${cat.name}`}
+                        onClick={() =>
+                          void ipcClient
+                            .deleteVirtualCategory(cat.id)
+                            .then(() => refreshLibrary())
+                        }
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    </div>
                   )}
                 </div>
 
@@ -361,7 +376,22 @@ export function SampleBrowserView() {
                             onClick={() => void handleAssignBatch(sub.id)}
                             label={`+${selectedIds.length}`}
                           />
-                        ) : null}
+                        ) : (
+                          <div className="seroma-tree-actions">
+                            <button
+                              type="button"
+                              className="seroma-tree-action-btn"
+                              title={`Remover subpasta ${sub.name}`}
+                              onClick={() =>
+                                void ipcClient
+                                  .deleteVirtualCategory(sub.id)
+                                  .then(() => refreshLibrary())
+                              }
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
