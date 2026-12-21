@@ -76,6 +76,8 @@ export function SampleBrowserView() {
   const showToast = useSessionStore((s) => s.showToast);
 
   const [pinnedRoots, setPinnedRoots] = useState<string[]>([]);
+  const [quickPathInput, setQuickPathInput] = useState('');
+  const [indexingFolder, setIndexingFolder] = useState(false);
   const [categories, setCategories] = useState<VirtualCategory[]>([]);
   const [expandedCats, setExpandedCats] = useState<Record<number, boolean>>({});
   const [newCategoryName, setNewCategoryName] = useState('');
@@ -443,13 +445,37 @@ export function SampleBrowserView() {
   };
 
   const handleRecursiveIndex = async (folderPath: string) => {
+    setIndexingFolder(true);
+    showToast({
+      message: `Indexando subpastas de ${folderPath} em segundo plano...`,
+      tone: 'info',
+    });
     try {
       const rep = await ipcClient.scanSampleFolder(folderPath);
       showToast({
-        message: `Subpastas indexadas: ${rep.inserted} novos (${rep.total_found} samples).`,
+        message: `Indexação concluída: ${rep.inserted} novos (${rep.total_found} samples no total).`,
         tone: 'ok',
       });
       await refreshLibrary();
+    } catch (err) {
+      showToast({ message: String(err), tone: 'error' });
+    } finally {
+      setIndexingFolder(false);
+    }
+  };
+
+  const handleQuickJumpPath = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const clean = quickPathInput.trim().replace(/^["']+|["']+$/g, '');
+    if (!clean) return;
+    try {
+      await ipcClient.pinSampleRoot(clean);
+      setQuickPathInput('');
+      await handleSelectTreeFolder(clean);
+      showToast({
+        message: `Raiz fixada: ${clean}. Clique no brilho (✦) se quiser indexar todas as subpastas.`,
+        tone: 'ok',
+      });
     } catch (err) {
       showToast({ message: String(err), tone: 'error' });
     }
@@ -666,7 +692,19 @@ export function SampleBrowserView() {
       />
 
       <div className="seroma-sidebar-body">
-        {/* 1. RAÍZES DO COMPUTADOR NO TOPO */}
+        {/* 1. ATALHO RÁPIDO + RAÍZES DO COMPUTADOR NO TOPO */}
+        <form className="seroma-inline-form" onSubmit={handleQuickJumpPath}>
+          <input
+            className="seroma-input"
+            placeholder='Ir para pasta (ex: B:\Samples)...'
+            value={quickPathInput}
+            onChange={(e) => setQuickPathInput(e.target.value)}
+          />
+          <IconButton type="submit" title="Abrir e fixar pasta como raiz">
+            <FolderPlus size={14} />
+          </IconButton>
+        </form>
+
         <button
           type="button"
           className="seroma-nav-item"
@@ -781,8 +819,22 @@ export function SampleBrowserView() {
       {sortedSamples.length === 0 ? (
         <EmptyState
           icon={<AudioLines size={28} />}
-          title="Sample Browser pronto"
-          description="Navegue pelas unidades do computador à esquerda a partir da raiz ou clique em uma família musical (Drums, Cordas...). Seus arquivos originais nunca serão alterados."
+          title={selectedFolder ? 'Nenhum sample direto nesta pasta' : 'Sample Browser pronto'}
+          description={
+            selectedFolder
+              ? `Os arquivos podem estar dentro das subpastas de ${selectedFolder}. Expanda na árvore à esquerda ou indexe as subpastas em segundo plano.`
+              : 'Navegue pelas unidades do computador à esquerda a partir da raiz ou cole o caminho de uma biblioteca. Seus arquivos originais nunca serão alterados.'
+          }
+          action={
+            selectedFolder ? (
+              <IconButton
+                active
+                disabled={indexingFolder}
+                onClick={() => void handleRecursiveIndex(selectedFolder)}
+                label={indexingFolder ? 'Indexando...' : 'Indexar subpastas desta pasta'}
+              />
+            ) : undefined
+          }
         />
       ) : (
         <div className="seroma-list-container">

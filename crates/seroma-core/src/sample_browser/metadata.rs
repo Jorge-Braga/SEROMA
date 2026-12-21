@@ -116,16 +116,26 @@ fn midi_note_to_key_name(note: u8) -> &'static str {
 }
 
 pub fn infer_metadata_from_path(path: &Path) -> ExtractedMetadata {
-    static BPM_RE: OnceLock<Regex> = OnceLock::new();
-    static KEY_RE: OnceLock<Regex> = OnceLock::new();
+    static BPM_EXPLICIT_RE: OnceLock<Regex> = OnceLock::new();
+    static BPM_TOKEN_RE: OnceLock<Regex> = OnceLock::new();
+    static KEY_EXPLICIT_RE: OnceLock<Regex> = OnceLock::new();
+    static KEY_TAIL_MAJOR_RE: OnceLock<Regex> = OnceLock::new();
 
-    let bpm_re = BPM_RE.get_or_init(|| {
+    let bpm_explicit_re = BPM_EXPLICIT_RE.get_or_init(|| {
         Regex::new(r"(?i)(?:^|[\s_\-\(\[])(\d{2,3}(?:\.\d)?)\s*bpm(?:$|[\s_\-\)\]])|(?:^|[\s_\-])bpm[\s_\-]?(\d{2,3})(?:$|[\s_\-])")
-            .expect("bpm regex")
+            .expect("bpm explicit regex")
     });
-    let key_re = KEY_RE.get_or_init(|| {
-        Regex::new(r"(?:^|[\s_\-\(\[])([A-G][#b]?(?:maj|min|m)?)(?:$|[\s_\-\)\]])")
-            .expect("key regex")
+    // Padrao comercial (Sample Magic, Splice, Loopmasters): ex. FF2_100_deep_bass..., SM_124_kick...
+    let bpm_token_re = BPM_TOKEN_RE.get_or_init(|| {
+        Regex::new(r"(?:^|[\s_\-])(\d{2,3})(?:$|[\s_\-])").expect("bpm token regex")
+    });
+    let key_explicit_re = KEY_EXPLICIT_RE.get_or_init(|| {
+        Regex::new(r"(?:^|[\s_\-\(\[])([A-G][#b]?(?:maj|min|m))(?:$|[\s_\-\)\]])")
+            .expect("key explicit regex")
+    });
+    // Tonalidade maior isolada no fim do nome (ex.: ..._eighty_G, ..._poker_A, ..._spread_C, ..._F#)
+    let key_tail_major_re = KEY_TAIL_MAJOR_RE.get_or_init(|| {
+        Regex::new(r"[\s_\-]([A-G][#b]?)$").expect("key tail regex")
     });
 
     let stem = path
@@ -134,24 +144,45 @@ pub fn infer_metadata_from_path(path: &Path) -> ExtractedMetadata {
         .unwrap_or_default();
     let full_lower = path.to_string_lossy().to_ascii_lowercase();
 
-    let bpm = bpm_re
+    let bpm = bpm_explicit_re
         .captures(&stem)
         .and_then(|caps| caps.get(1).or_else(|| caps.get(2)))
         .and_then(|m| m.as_str().parse::<f64>().ok())
-        .filter(|&v| (45.0..=240.0).contains(&v));
+        .filter(|&v| (45.0..=240.0).contains(&v))
+        .or_else(|| {
+            // Busca primeiro numero entre 60 e 190 (evitando 808, 909, 707, 101 etc. fora de faixa ou sufixos)
+            for caps in bpm_token_re.captures_iter(&stem) {
+                if let Some(m) = caps.get(1) {
+                    if let Ok(v) = m.as_str().parse::<f64>() {
+                        if (60.0..=190.0).contains(&v) && v != 101.0 {
+                            return Some(v);
+                        }
+                    }
+                }
+            }
+            None
+        });
 
-    let musical_key = key_re.captures(&stem).and_then(|caps| {
-        let token = caps.get(1)?.as_str();
-        // Evita falso positivo com letras isoladas muito comuns sem contexto harmônico (ex.: "A" sozinho)
-        if token.len() == 1 && !stem.contains("bpm") && !stem.contains("BPM") {
-            return None;
-        }
-        Some(normalize_key(token))
-    });
+    let musical_key = key_explicit_re
+        .captures(&stem)
+        .and_then(|caps| caps.get(1))
+        .map(|m| normalize_key(m.as_str()))
+        .or_else(|| {
+            key_tail_major_re
+                .captures(&stem)
+                .and_then(|caps| caps.get(1))
+                .map(|m| m.as_str().to_string())
+        });
 
     let genre = detect_keyword(
         &full_lower,
         &[
+            ("nu-disco", "Nu-Disco"),
+            ("nu disco", "Nu-Disco"),
+            ("dub techno", "Dub Techno"),
+            ("jazztronica", "Jazztronica"),
+            ("latin", "Latin"),
+            ("breaks", "Breaks"),
             ("soul", "Soul"),
             ("funk", "Funk"),
             ("mpb", "MPB"),
@@ -160,6 +191,7 @@ pub fn infer_metadata_from_path(path: &Path) -> ExtractedMetadata {
             ("jazz", "Jazz"),
             ("hiphop", "Hip-Hop"),
             ("hip-hop", "Hip-Hop"),
+            ("hip hop", "Hip-Hop"),
             ("boom bap", "Hip-Hop"),
             ("trap", "Trap"),
             ("house", "House"),
@@ -307,5 +339,32 @@ mod tests {
         assert_eq!(meta.genre.as_deref(), Some("Soul"));
         assert_eq!(meta.instrument.as_deref(), Some("Bass"));
         assert_eq!(meta.sample_type.as_deref(), Some("Loop"));
+    }
+
+    #[test]
+    fn infers_sample_magic_naming_conventions_without_bpm_suffix() {
+        let p1 = Path::new(
+            r"B:\Samples\Sample Magic\Sample Magic Flipped Funk 2\loops\bass_loops\FF2_100_slap_bass_tape_vinyl_disco_F#min.wav",
+        );
+        let m1 = infer_metadata_from_path(p1);
+        assert_eq!(m1.bpm, Some(100.0));
+        assert_eq!(m1.musical_key.as_deref(), Some("F#m"));
+        assert_eq!(m1.genre.as_deref(), Some("Funk"));
+        assert_eq!(m1.instrument.as_deref(), Some("Bass"));
+        assert_eq!(m1.sample_type.as_deref(), Some("Loop"));
+
+        let p2 = Path::new(
+            r"B:\Samples\Sample Magic\Sample Magic Flipped Funk 2\loops\bass_loops\FF2_100_deep_bass_tape_vinyl_eighty_G.wav",
+        );
+        let m2 = infer_metadata_from_path(p2);
+        assert_eq!(m2.bpm, Some(100.0));
+        assert_eq!(m2.musical_key.as_deref(), Some("G"));
+
+        let p3 = Path::new(
+            r"B:\Samples\Sample Magic\Sample Magic Flipped Funk 2\loops\bass_loops\FF2_100_deep_bass_tape_vinyl_phonky_Emaj.wav",
+        );
+        let m3 = infer_metadata_from_path(p3);
+        assert_eq!(m3.bpm, Some(100.0));
+        assert_eq!(m3.musical_key.as_deref(), Some("E"));
     }
 }
