@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AudioLines,
-  FolderPlus,
-  FolderTree,
   GripVertical,
   Play,
   Repeat,
@@ -13,7 +11,6 @@ import {
 } from 'lucide-react';
 import { ipcClient } from '../../shared/ipc/client';
 import {
-  FolderNode,
   SampleItem,
   SampleTransportState,
   VirtualCategory,
@@ -22,6 +19,7 @@ import {
 import { useSessionStore } from '../../shared/state/useSessionStore';
 import { Badge } from '../../shared/ui/Badge';
 import { EmptyState } from '../../shared/ui/EmptyState';
+import { FileSystemTree } from '../../shared/ui/FileSystemTree';
 import { IconButton } from '../../shared/ui/IconButton';
 import { ResizableSplitPane } from '../../shared/ui/ResizableSplitPane';
 import { Toolbar } from '../../shared/ui/Toolbar';
@@ -33,8 +31,7 @@ export function SampleBrowserView() {
   const updateLayout = useSessionStore((s) => s.updateLayout);
   const showToast = useSessionStore((s) => s.showToast);
 
-  const [folderInput, setFolderInput] = useState('');
-  const [folders, setFolders] = useState<FolderNode[]>([]);
+  const [pinnedRoots, setPinnedRoots] = useState<string[]>([]);
   const [categories, setCategories] = useState<VirtualCategory[]>([]);
   const [newCategoryName, setNewCategoryName] = useState('');
 
@@ -66,8 +63,8 @@ export function SampleBrowserView() {
 
   const refreshLibrary = useCallback(async () => {
     try {
-      const [fNodes, cats, items] = await Promise.all([
-        ipcClient.listSampleFolders(),
+      const [roots, cats, items] = await Promise.all([
+        ipcClient.listSampleRoots(),
         ipcClient.listVirtualCategories(),
         ipcClient.querySamples({
           search: search || null,
@@ -79,7 +76,7 @@ export function SampleBrowserView() {
           limit: 500,
         }),
       ]);
-      setFolders(fNodes);
+      setPinnedRoots(roots);
       setCategories(cats);
       setSamples(items);
     } catch {
@@ -91,7 +88,6 @@ export function SampleBrowserView() {
     void refreshLibrary();
   }, [refreshLibrary]);
 
-  // Carrega waveform ampliada do sample selecionado
   useEffect(() => {
     if (!selectedSample) {
       setDetailWave(null);
@@ -116,7 +112,6 @@ export function SampleBrowserView() {
     };
   }, [selectedSample]);
 
-  // Carrega miniaturas em lote para itens visiveis
   useEffect(() => {
     const visible = samples.slice(0, 40).filter((s) => !miniPeaks[s.id]);
     if (visible.length === 0) return;
@@ -178,17 +173,25 @@ export function SampleBrowserView() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [samples]);
 
-  const handleScanFolder = async (event: React.FormEvent) => {
-    event.preventDefault();
-    const target = folderInput.trim();
-    if (!target) return;
+  const handleSelectTreeFolder = async (folderPath: string) => {
+    setSelectedFolder(folderPath);
+    setSelectedCategoryId(null);
+    setFavoritesOnly(false);
     try {
-      const rep = await ipcClient.scanSampleFolder(target);
+      await ipcClient.browseSampleFolder(folderPath);
+      await refreshLibrary();
+    } catch (err) {
+      showToast({ message: String(err), tone: 'error' });
+    }
+  };
+
+  const handleRecursiveIndex = async (folderPath: string) => {
+    try {
+      const rep = await ipcClient.scanSampleFolder(folderPath);
       showToast({
-        message: `Indexados ${rep.inserted} novos samples (${rep.total_found} encontrados).`,
+        message: `Subpastas indexadas: ${rep.inserted} novos (${rep.total_found} samples).`,
         tone: 'ok',
       });
-      setFolderInput('');
       await refreshLibrary();
     } catch (err) {
       showToast({ message: String(err), tone: 'error' });
@@ -222,23 +225,21 @@ export function SampleBrowserView() {
   };
 
   const sidebar = (
-    <section className="seroma-panel" aria-label="Navegação de pastas e categorias">
-      <Toolbar title="Biblioteca" right={<Badge tone="neutral">{folders.length} pastas</Badge>} />
+    <section className="seroma-panel" aria-label="Navegação por raízes, pastas e categorias">
+      <Toolbar
+        title="Navegador"
+        right={
+          <IconButton
+            active={favoritesOnly}
+            title="Filtrar favoritos"
+            onClick={() => setFavoritesOnly((v) => !v)}
+          >
+            <Star size={13} />
+          </IconButton>
+        }
+      />
 
       <div className="seroma-sidebar-body">
-        <form className="seroma-inline-form" onSubmit={handleScanFolder}>
-          <input
-            className="seroma-input"
-            placeholder="Caminho da pasta de samples..."
-            value={folderInput}
-            onChange={(e) => setFolderInput(e.target.value)}
-          />
-          <IconButton type="submit" title="Indexar pasta">
-            <FolderPlus size={14} />
-          </IconButton>
-        </form>
-
-        <div className="seroma-section-label">Pastas físicas</div>
         <button
           type="button"
           className="seroma-nav-item"
@@ -249,32 +250,21 @@ export function SampleBrowserView() {
             setFavoritesOnly(false);
           }}
         >
-          <span>Todos os samples</span>
-        </button>
-        <button
-          type="button"
-          className="seroma-nav-item"
-          data-active={favoritesOnly}
-          onClick={() => setFavoritesOnly((v) => !v)}
-        >
-          <Star size={13} />
-          <span>Favoritos</span>
+          <span>Toda a biblioteca indexada</span>
         </button>
 
-        {folders.map((f) => (
-          <button
-            key={f.path}
-            type="button"
-            className="seroma-nav-item"
-            data-active={selectedFolder === f.path}
-            title={f.path}
-            onClick={() => setSelectedFolder(selectedFolder === f.path ? null : f.path)}
-          >
-            <FolderTree size={13} />
-            <span className="seroma-truncate">{f.name}</span>
-            <span className="mono seroma-muted">{f.sample_count}</span>
-          </button>
-        ))}
+        <FileSystemTree
+          pinnedRoots={pinnedRoots}
+          selectedPath={selectedFolder}
+          onSelectFolder={(path) => void handleSelectTreeFolder(path)}
+          onPinRoot={(path) =>
+            void ipcClient.pinSampleRoot(path).then(() => refreshLibrary())
+          }
+          onUnpinRoot={(path) =>
+            void ipcClient.unpinSampleRoot(path).then(() => refreshLibrary())
+          }
+          onRecursiveIndex={(path) => void handleRecursiveIndex(path)}
+        />
 
         <div className="seroma-section-label">Categorias virtuais</div>
         <form className="seroma-inline-form" onSubmit={handleCreateCategory}>
@@ -347,7 +337,7 @@ export function SampleBrowserView() {
         <EmptyState
           icon={<AudioLines size={28} />}
           title="Sample Browser pronto"
-          description="Adicione o caminho de uma pasta de samples à esquerda. Você pode explorar imediatamente sem exigir classificação prévia — seus arquivos originais nunca serão alterados."
+          description="Navegue pelas unidades do computador à esquerda a partir da raiz. Clique em qualquer pasta para ouvir seus samples imediatamente — sem alterar nenhum arquivo original."
         />
       ) : (
         <div className="seroma-list" role="listbox" aria-label="Lista de samples">

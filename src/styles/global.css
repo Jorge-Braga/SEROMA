@@ -646,3 +646,107 @@ select:focus-visible,
   overflow: auto;
   background: var(--bg-app);
 }
+
+/* Árvore de diretórios e raízes físicas (FileSystemTree) */
+.seroma-fs-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.seroma-tree-row {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding-right: 4px;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.seroma-tree-row:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.seroma-tree-row[data-selected='true'] {
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+
+.seroma-tree-chevron {
+  width: 18px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.seroma-tree-chevron:hover {
+  color: var(--text-primary);
+}
+
+.seroma-tree-spacer {
+  width: 12px;
+  display: inline-block;
+}
+
+.seroma-tree-label {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.seroma-tree-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity var(--transition-fast);
+}
+
+.seroma-tree-row:hover .seroma-tree-actions,
+.seroma-tree-row[data-selected='true'] .seroma-tree-actions {
+  opacity: 1;
+}
+
+.seroma-tree-action-btn {
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0;
+}
+
+.seroma-tree-action-btn:hover {
+  background: var(--bg-elevated);
+  color: var(--accent-primary);
+}
+
+.seroma-tree-loading {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  padding: 4px 8px;
+}

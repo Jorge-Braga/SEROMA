@@ -5,6 +5,7 @@ import {
   DEFAULT_SESSION_STATE,
   DragOutcome,
   FolderNode,
+  FsEntry,
   InternalInstrument,
   MidiEditorSnapshot,
   MidiVersionGroup,
@@ -61,6 +62,17 @@ export const ipcClient = {
     return invoke<string | null>('audio_get_warning');
   },
 
+  // --- File System Tree (raizes e subpastas fisicas) ---
+  async listSystemRoots(): Promise<FsEntry[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<FsEntry[]>('fs_list_system_roots');
+  },
+
+  async listDirChildren(dirPath: string): Promise<FsEntry[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<FsEntry[]>('fs_list_dir_children', { dirPath });
+  },
+
   // --- Sample Browser ---
   async getSampleBrowserStatus(): Promise<ModuleStatus> {
     if (!isTauriRuntime()) {
@@ -76,6 +88,23 @@ export const ipcClient = {
 
   async scanSampleFolder(folderPath: string): Promise<ScanReport> {
     return invoke<ScanReport>('sample_scan_folder', { folderPath });
+  },
+
+  async browseSampleFolder(folderPath: string): Promise<ScanReport> {
+    return invoke<ScanReport>('sample_browse_folder', { folderPath });
+  },
+
+  async listSampleRoots(): Promise<string[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<string[]>('sample_list_roots');
+  },
+
+  async pinSampleRoot(folderPath: string): Promise<void> {
+    return invoke<void>('sample_pin_root', { folderPath });
+  },
+
+  async unpinSampleRoot(folderPath: string): Promise<void> {
+    return invoke<void>('sample_unpin_root', { folderPath });
   },
 
   async listSampleFolders(): Promise<FolderNode[]> {
@@ -196,6 +225,24 @@ export const ipcClient = {
   async scanMidiFolder(folderPath: string): Promise<MidiVersionGroup[]> {
     if (!isTauriRuntime()) return [];
     return invoke<MidiVersionGroup[]>('midi_scan_folder', { folderPath });
+  },
+
+  async browseMidiFolder(folderPath: string, recursive = false): Promise<MidiVersionGroup[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<MidiVersionGroup[]>('midi_browse_folder', { folderPath, recursive });
+  },
+
+  async listMidiRoots(): Promise<string[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<string[]>('midi_list_roots');
+  },
+
+  async pinMidiRoot(folderPath: string): Promise<void> {
+    return invoke<void>('midi_pin_root', { folderPath });
+  },
+
+  async unpinMidiRoot(folderPath: string): Promise<void> {
+    return invoke<void>('midi_unpin_root', { folderPath });
   },
 
   async openMidiFile(path: string): Promise<MidiEditorSnapshot> {

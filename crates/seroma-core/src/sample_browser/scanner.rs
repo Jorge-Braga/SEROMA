@@ -93,13 +93,44 @@ pub fn list_sample_roots(storage: &Storage) -> AppResult<Vec<String>> {
     Ok(rows)
 }
 
+pub fn remove_sample_root(storage: &Storage, root: &Path) -> AppResult<()> {
+    let normalized = root.to_string_lossy().to_string();
+    let conn = storage.lock_conn()?;
+    conn.execute(
+        "DELETE FROM library_roots WHERE env_type = 'sample_browser' AND path = ?1",
+        params![normalized],
+    )?;
+    Ok(())
+}
+
+/// Indexa rapidamente apenas os arquivos diretos da pasta selecionada na arvore (depth = 1),
+/// permitindo explorar qualquer pasta a partir da raiz instantaneamente sem bloquear na recursao.
+pub fn scan_sample_folder_shallow(storage: &Storage, dir: &Path) -> AppResult<ScanReport> {
+    scan_sample_folder_with_depth(storage, dir, Some(1), false)
+}
+
 /// Indexacao recursiva em paralelo (rayon) + gravacao transacional incremental no SQLite.
 /// Arquivos corrompidos sao contabilizados em `errors` sem interromper a indexacao.
 pub fn scan_sample_folder(storage: &Storage, root: &Path) -> AppResult<ScanReport> {
-    add_sample_root(storage, root)?;
+    scan_sample_folder_with_depth(storage, root, None, true)
+}
 
-    let audio_paths: Vec<PathBuf> = WalkDir::new(root)
-        .follow_links(false)
+fn scan_sample_folder_with_depth(
+    storage: &Storage,
+    root: &Path,
+    max_depth: Option<usize>,
+    register_root: bool,
+) -> AppResult<ScanReport> {
+    if register_root {
+        add_sample_root(storage, root)?;
+    }
+
+    let walker = match max_depth {
+        Some(d) => WalkDir::new(root).max_depth(d).follow_links(false),
+        None => WalkDir::new(root).follow_links(false),
+    };
+
+    let audio_paths: Vec<PathBuf> = walker
         .into_iter()
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().is_file())

@@ -1,8 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
-  FolderPlus,
   GripVertical,
   Layers,
   Music2,
@@ -24,6 +23,7 @@ import {
 import { useSessionStore } from '../../shared/state/useSessionStore';
 import { Badge } from '../../shared/ui/Badge';
 import { EmptyState } from '../../shared/ui/EmptyState';
+import { FileSystemTree } from '../../shared/ui/FileSystemTree';
 import { IconButton } from '../../shared/ui/IconButton';
 import { ResizableSplitPane } from '../../shared/ui/ResizableSplitPane';
 import { Toolbar } from '../../shared/ui/Toolbar';
@@ -52,7 +52,8 @@ export function MidiExplorerView() {
   const updateLayout = useSessionStore((s) => s.updateLayout);
   const showToast = useSessionStore((s) => s.showToast);
 
-  const [folderInput, setFolderInput] = useState('');
+  const [pinnedRoots, setPinnedRoots] = useState<string[]>([]);
+  const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
   const [groups, setGroups] = useState<MidiVersionGroup[]>([]);
   const [expandedRoots, setExpandedRoots] = useState<Record<string, boolean>>({});
   const [snapshot, setSnapshot] = useState<MidiEditorSnapshot | null>(null);
@@ -63,6 +64,19 @@ export function MidiExplorerView() {
 
   const activeTrack = snapshot?.document.tracks[snapshot.active_track_index] ?? null;
 
+  const refreshRoots = useCallback(async () => {
+    try {
+      const roots = await ipcClient.listMidiRoots();
+      setPinnedRoots(roots);
+    } catch {
+      // web-preview
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshRoots();
+  }, [refreshRoots]);
+
   const handleSaveVersion = useCallback(async () => {
     try {
       const [savedPath, nextSnap] = await ipcClient.saveMidiVersion();
@@ -71,10 +85,14 @@ export function MidiExplorerView() {
         message: `Nova versão salva sem alterar o original: ${savedPath}`,
         tone: 'ok',
       });
+      if (selectedFolder) {
+        const refreshed = await ipcClient.browseMidiFolder(selectedFolder, false);
+        setGroups(refreshed);
+      }
     } catch (err) {
       showToast({ message: String(err), tone: 'error' });
     }
-  }, [showToast]);
+  }, [selectedFolder, showToast]);
 
   // Atalhos Ctrl+Z / Ctrl+Y / Ctrl+S / Delete no MIDI Explorer
   useEffect(() => {
@@ -110,14 +128,11 @@ export function MidiExplorerView() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeTrack, handleSaveVersion, selectedNoteIds, snapshot]);
 
-  const handleScanMidi = async (event: React.FormEvent) => {
-    event.preventDefault();
-    const target = folderInput.trim();
-    if (!target) return;
+  const handleSelectFolder = async (folderPath: string, recursive = false) => {
+    setSelectedFolder(folderPath);
     try {
-      const loaded = await ipcClient.scanMidiFolder(target);
+      const loaded = await ipcClient.browseMidiFolder(folderPath, recursive);
       setGroups(loaded);
-      setFolderInput('');
     } catch (err) {
       showToast({ message: String(err), tone: 'error' });
     }
@@ -153,7 +168,7 @@ export function MidiExplorerView() {
   const flatItems = groups.flatMap((g) => g.items);
 
   const sidebar = (
-    <section className="seroma-panel" aria-label="Biblioteca MIDI">
+    <section className="seroma-panel" aria-label="Navegação de raízes e biblioteca MIDI">
       <Toolbar
         title="Biblioteca MIDI"
         right={
@@ -170,24 +185,27 @@ export function MidiExplorerView() {
       />
 
       <div className="seroma-sidebar-body">
-        <form className="seroma-inline-form" onSubmit={handleScanMidi}>
-          <input
-            className="seroma-input"
-            placeholder="Caminho da pasta MIDI..."
-            value={folderInput}
-            onChange={(e) => setFolderInput(e.target.value)}
-          />
-          <IconButton type="submit" title="Carregar pasta MIDI">
-            <FolderPlus size={14} />
-          </IconButton>
-        </form>
+        <FileSystemTree
+          pinnedRoots={pinnedRoots}
+          selectedPath={selectedFolder}
+          onSelectFolder={(path) => void handleSelectFolder(path, false)}
+          onPinRoot={(path) =>
+            void ipcClient.pinMidiRoot(path).then(() => refreshRoots())
+          }
+          onUnpinRoot={(path) =>
+            void ipcClient.unpinMidiRoot(path).then(() => refreshRoots())
+          }
+          onRecursiveIndex={(path) => void handleSelectFolder(path, true)}
+        />
+
+        <div className="seroma-section-label">
+          Arquivos MIDI ({flatItems.length})
+        </div>
 
         {groups.length === 0 ? (
-          <EmptyState
-            icon={<Music2 size={24} />}
-            title="Arquivos e progressões MIDI"
-            description="Informe uma pasta com arquivos .mid para ouvir com os 5 instrumentos internos e editar sem sobrescrever o original."
-          />
+          <div className="seroma-tree-loading">
+            Selecione uma pasta na árvore acima para listar arquivos .mid.
+          </div>
         ) : groupVersions ? (
           groups.map((grp) => {
             const expanded = !!expandedRoots[grp.primary_path];
@@ -374,11 +392,10 @@ export function MidiExplorerView() {
         <EmptyState
           icon={<Piano size={28} />}
           title="MIDI Explorer pronto"
-          description="Selecione um arquivo MIDI na biblioteca para visualizar no Piano Roll, escolher instrumentos internos por pista, editar progressões e arrastar para Ableton Live ou FL Studio."
+          description="Navegue pelas unidades e pastas à esquerda a partir da raiz e selecione um arquivo .mid para ouvir com os 5 instrumentos internos, editar no Piano Roll e arrastar para Ableton Live ou FL Studio."
         />
       ) : (
         <div className="seroma-midi-workspace">
-          {/* Barra multipista com seletor dos 5 instrumentos internos + Mute/Solo */}
           <div className="seroma-track-strip" role="list" aria-label="Pistas MIDI">
             {snapshot.document.tracks.map((track) => (
               <div

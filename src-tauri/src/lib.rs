@@ -6,7 +6,9 @@ use seroma_core::midi_explorer::editor::{
     MoveNotesTransform, QuantizeGrid, QuantizeTransform, ResizeNotesTransform,
     SetVelocityTransform, TransposeTransform,
 };
-use seroma_core::midi_explorer::library::{add_midi_root, list_midi_roots, scan_midi_paths};
+use seroma_core::midi_explorer::library::{
+    add_midi_root, list_midi_roots, remove_midi_root, scan_midi_paths, scan_midi_paths_shallow,
+};
 use seroma_core::midi_explorer::model::InternalInstrument;
 use seroma_core::midi_explorer::synth::{
     render_midi_document_to_stereo, render_single_note_preview,
@@ -22,7 +24,8 @@ use seroma_core::sample_browser::catalog::{
 };
 use seroma_core::sample_browser::player::{SampleBrowserPlayer, SampleTransportState};
 use seroma_core::sample_browser::scanner::{
-    list_physical_folders, list_sample_roots, scan_sample_folder, FolderNode, ScanReport,
+    add_sample_root, list_physical_folders, list_sample_roots, remove_sample_root,
+    scan_sample_folder, scan_sample_folder_shallow, FolderNode, ScanReport,
 };
 use seroma_core::sample_browser::waveform::{get_or_compute_waveform, WaveformData};
 use seroma_core::shared::audio_engine::mixer::AudioMetrics;
@@ -30,6 +33,9 @@ use seroma_core::shared::audio_engine::AudioEngine;
 use seroma_core::shared::contracts::{BootstrapInfo, ModuleStatus, SessionState};
 use seroma_core::shared::error::{AppError, AppResult};
 use seroma_core::shared::os_bridge::drag_drop::{start_native_file_drag, DragOutcome};
+use seroma_core::shared::os_bridge::fs_tree::{
+    list_directory_children, list_system_roots, FsEntry,
+};
 use seroma_core::shared::os_bridge::temp_manager::SessionTempManager;
 use seroma_core::shared::storage::Storage;
 use tauri::{Manager, State};
@@ -67,6 +73,16 @@ fn audio_get_warning(state: State<'_, AppState>) -> Option<String> {
     state.audio.output_warning().map(|s| s.to_string())
 }
 
+#[tauri::command]
+fn fs_list_system_roots() -> Vec<FsEntry> {
+    list_system_roots()
+}
+
+#[tauri::command]
+fn fs_list_dir_children(dir_path: String) -> AppResult<Vec<FsEntry>> {
+    list_directory_children(Path::new(&dir_path))
+}
+
 // ============================================================================
 // AMBIENTE 1: SAMPLE BROWSER
 // ============================================================================
@@ -79,6 +95,21 @@ fn sample_browser_get_status() -> ModuleStatus {
 #[tauri::command]
 fn sample_scan_folder(state: State<'_, AppState>, folder_path: String) -> AppResult<ScanReport> {
     scan_sample_folder(&state.storage, Path::new(&folder_path))
+}
+
+#[tauri::command]
+fn sample_browse_folder(state: State<'_, AppState>, folder_path: String) -> AppResult<ScanReport> {
+    scan_sample_folder_shallow(&state.storage, Path::new(&folder_path))
+}
+
+#[tauri::command]
+fn sample_pin_root(state: State<'_, AppState>, folder_path: String) -> AppResult<()> {
+    add_sample_root(&state.storage, Path::new(&folder_path))
+}
+
+#[tauri::command]
+fn sample_unpin_root(state: State<'_, AppState>, folder_path: String) -> AppResult<()> {
+    remove_sample_root(&state.storage, Path::new(&folder_path))
 }
 
 #[tauri::command]
@@ -265,6 +296,27 @@ fn midi_scan_folder(
     add_midi_root(&state.storage, root)?;
     let paths = scan_midi_paths(root);
     Ok(group_midi_versions(&paths))
+}
+
+#[tauri::command]
+fn midi_browse_folder(folder_path: String, recursive: bool) -> AppResult<Vec<MidiVersionGroup>> {
+    let dir = Path::new(&folder_path);
+    let paths = if recursive {
+        scan_midi_paths(dir)
+    } else {
+        scan_midi_paths_shallow(dir)
+    };
+    Ok(group_midi_versions(&paths))
+}
+
+#[tauri::command]
+fn midi_pin_root(state: State<'_, AppState>, folder_path: String) -> AppResult<()> {
+    add_midi_root(&state.storage, Path::new(&folder_path))
+}
+
+#[tauri::command]
+fn midi_unpin_root(state: State<'_, AppState>, folder_path: String) -> AppResult<()> {
+    remove_midi_root(&state.storage, Path::new(&folder_path))
 }
 
 #[tauri::command]
@@ -622,8 +674,13 @@ pub fn run() {
             session_save_state,
             audio_get_metrics,
             audio_get_warning,
+            fs_list_system_roots,
+            fs_list_dir_children,
             sample_browser_get_status,
             sample_scan_folder,
+            sample_browse_folder,
+            sample_pin_root,
+            sample_unpin_root,
             sample_list_roots,
             sample_list_folders,
             sample_query,
@@ -645,6 +702,9 @@ pub fn run() {
             sample_drag_to_daw,
             midi_explorer_get_status,
             midi_scan_folder,
+            midi_browse_folder,
+            midi_pin_root,
+            midi_unpin_root,
             midi_list_roots,
             midi_open_file,
             midi_get_snapshot,

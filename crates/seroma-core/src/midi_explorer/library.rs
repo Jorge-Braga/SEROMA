@@ -48,6 +48,30 @@ pub fn is_midi_file(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+pub fn remove_midi_root(storage: &Storage, root: &Path) -> AppResult<()> {
+    let normalized = root.to_string_lossy().to_string();
+    let conn = storage.lock_conn()?;
+    conn.execute(
+        "DELETE FROM library_roots WHERE env_type = 'midi_explorer' AND path = ?1",
+        params![normalized],
+    )?;
+    Ok(())
+}
+
+pub fn scan_midi_paths_shallow(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut paths: Vec<std::path::PathBuf> = WalkDir::new(dir)
+        .max_depth(1)
+        .follow_links(false)
+        .into_iter()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_file())
+        .map(|e| e.into_path())
+        .filter(|p| is_midi_file(p))
+        .collect();
+    paths.sort();
+    paths
+}
+
 pub fn scan_midi_paths(root: &Path) -> Vec<std::path::PathBuf> {
     let mut paths: Vec<std::path::PathBuf> = WalkDir::new(root)
         .follow_links(false)

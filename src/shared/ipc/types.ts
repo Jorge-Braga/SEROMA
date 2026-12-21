@@ -183,6 +183,15 @@ export interface MidiVersionGroup {
 
 export type DragOutcome = 'copied' | 'moved' | 'linked' | 'cancelled';
 
+export type FsEntryKind = 'drive' | 'quick_access' | 'pinned_root' | 'directory';
+
+export interface FsEntry {
+  path: string;
+  name: string;
+  kind: FsEntryKind;
+  has_children: boolean;
+}
+
 export const DEFAULT_SESSION_STATE: SessionState = {
   active_environment: 'sample_browser',
   sample_sidebar_width: 260,
