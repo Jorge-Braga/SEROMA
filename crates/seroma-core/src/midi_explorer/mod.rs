@@ -1,7 +1,9 @@
+pub mod editor;
 pub mod library;
 pub mod model;
 pub mod parser;
 pub mod synth;
+pub mod versioning;
 
 use crate::shared::contracts::{EnvironmentId, ModuleStatus};
 
@@ -9,8 +11,8 @@ pub fn build_status() -> ModuleStatus {
     ModuleStatus {
         module: EnvironmentId::MidiExplorer,
         ready: true,
-        stage: "etapa-04".to_string(),
-        message: "MIDI Explorer ativo (parser SMF multipista e 5 instrumentos internos)."
+        stage: "etapa-05".to_string(),
+        message: "MIDI Explorer completo (edicao nao destrutiva, Undo/Redo, drag DAW e versionamento DEC-02)."
             .to_string(),
     }
 }
