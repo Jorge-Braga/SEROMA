@@ -1,11 +1,17 @@
+pub mod library;
+pub mod model;
+pub mod parser;
+pub mod synth;
+
 use crate::shared::contracts::{EnvironmentId, ModuleStatus};
 
 pub fn build_status() -> ModuleStatus {
     ModuleStatus {
         module: EnvironmentId::MidiExplorer,
         ready: true,
-        stage: "etapa-00".to_string(),
-        message: "Modulo MIDI Explorer isolado e pronto.".to_string(),
+        stage: "etapa-04".to_string(),
+        message: "MIDI Explorer ativo (parser SMF multipista e 5 instrumentos internos)."
+            .to_string(),
     }
 }
 
