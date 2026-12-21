@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AudioLines,
+  Check,
   ChevronsUpDown,
   ChevronDown,
   ChevronRight,
@@ -9,12 +10,14 @@ import {
   GripVertical,
   Heart,
   MoreVertical,
+  Pencil,
   Play,
   Plus,
   Repeat,
   Search,
   Square,
   Trash2,
+  X,
 } from 'lucide-react';
 import { ipcClient } from '../../shared/ipc/client';
 import {
@@ -49,6 +52,18 @@ function formatKeyLabel(raw: string | null): string {
     return `${raw.slice(0, -1)} min`;
   }
   return raw;
+}
+
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return '—';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function formatSampleRate(sr: number): string {
+  if (!sr || sr <= 0) return '—';
+  return `${(sr / 1000).toFixed(1)} kHz`;
 }
 
 export function SampleBrowserView() {
@@ -89,6 +104,15 @@ export function SampleBrowserView() {
   const [detailWave, setDetailWave] = useState<WaveformData | null>(null);
   const [bpmStretchEnabled, setBpmStretchEnabled] = useState(false);
   const [targetBpm, setTargetBpm] = useState(120);
+
+  const [editingMeta, setEditingMeta] = useState(false);
+  const [metaDraft, setMetaDraft] = useState({
+    bpm: '',
+    musical_key: '',
+    genre: '',
+    instrument: '',
+    sample_type: '',
+  });
 
   const sortedSamples = useMemo(() => {
     const copy = [...samples];
@@ -171,8 +195,17 @@ export function SampleBrowserView() {
   useEffect(() => {
     if (!selectedSample) {
       setDetailWave(null);
+      setEditingMeta(false);
       return;
     }
+    setEditingMeta(false);
+    setMetaDraft({
+      bpm: selectedSample.bpm ? String(selectedSample.bpm) : '',
+      musical_key: selectedSample.musical_key ?? '',
+      genre: selectedSample.genre ?? '',
+      instrument: selectedSample.instrument ?? '',
+      sample_type: selectedSample.sample_type ?? '',
+    });
     let cancelled = false;
     void ipcClient
       .getSampleWaveform(
@@ -307,6 +340,29 @@ export function SampleBrowserView() {
         tone: 'ok',
       });
       setOpenAddMenuFor(null);
+      await refreshLibrary();
+    } catch (err) {
+      showToast({ message: String(err), tone: 'error' });
+    }
+  };
+
+  const handleSaveMetaDraft = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!selectedSample) return;
+    try {
+      const parsedBpm = metaDraft.bpm.trim() ? Number(metaDraft.bpm) : null;
+      await ipcClient.updateSampleMetadataBatch([selectedSample.id], {
+        bpm: parsedBpm && !Number.isNaN(parsedBpm) ? parsedBpm : null,
+        musical_key: metaDraft.musical_key.trim() || null,
+        genre: metaDraft.genre.trim() || null,
+        instrument: metaDraft.instrument.trim() || null,
+        sample_type: metaDraft.sample_type.trim() || null,
+      });
+      setEditingMeta(false);
+      showToast({
+        message: 'Informações atualizadas localmente (arquivo original preservado).',
+        tone: 'ok',
+      });
       await refreshLibrary();
     } catch (err) {
       showToast({ message: String(err), tone: 'error' });
@@ -798,16 +854,120 @@ export function SampleBrowserView() {
         {detailWave ? (
           <WaveformCanvas
             peaks={detailWave.peaks}
-            height={Math.max(72, inspectorHeight - 52)}
+            height={Math.max(58, inspectorHeight - (selectedSample ? 92 : 52))}
             active={transport.audition_active}
             onSeek={(ratio) => void ipcClient.seekSample(ratio)}
           />
         ) : (
           <div className="seroma-wave-placeholder">
-            Selecione um sample para visualizar a waveform ampliada e ajustar o andamento.
+            Selecione um sample para visualizar a waveform ampliada e suas informações técnicas.
           </div>
         )}
       </div>
+
+      {selectedSample ? (
+        <div className="seroma-sample-info-strip" aria-label="Informações do sample selecionado">
+          {!editingMeta ? (
+            <>
+              <div className="seroma-info-group">
+                <Badge tone="neutral" mono>{selectedSample.format}</Badge>
+                <span className="seroma-info-item mono">
+                  {formatDuration(selectedSample.duration_ms)}
+                </span>
+                <span className="seroma-info-sep">·</span>
+                <span className="seroma-info-item mono">
+                  {formatSampleRate(selectedSample.sample_rate)}
+                </span>
+                <span className="seroma-info-sep">·</span>
+                <span className="seroma-info-item">
+                  {selectedSample.channels === 1
+                    ? 'Mono'
+                    : selectedSample.channels >= 2
+                      ? 'Estéreo'
+                      : '—'}
+                </span>
+                <span className="seroma-info-sep">·</span>
+                <span className="seroma-info-item mono">
+                  {formatBytes(selectedSample.size_bytes)}
+                </span>
+              </div>
+
+              <div className="seroma-info-group">
+                <span className="seroma-info-tag">
+                  <strong>BPM:</strong>{' '}
+                  <span className="mono">
+                    {selectedSample.bpm ? Math.round(selectedSample.bpm) : '—'}
+                  </span>
+                </span>
+                <span className="seroma-info-tag">
+                  <strong>Key:</strong> {formatKeyLabel(selectedSample.musical_key)}
+                </span>
+                <span className="seroma-info-tag">
+                  <strong>Gênero:</strong> {selectedSample.genre ?? '—'}
+                </span>
+                <span className="seroma-info-tag">
+                  <strong>Instr.:</strong> {selectedSample.instrument ?? '—'}
+                </span>
+                <span className="seroma-info-tag">
+                  <strong>Tipo:</strong> {selectedSample.sample_type ?? '—'}
+                </span>
+                <span
+                  className="seroma-info-path seroma-truncate"
+                  title={selectedSample.path}
+                >
+                  {selectedSample.folder}
+                </span>
+                <IconButton
+                  title="Editar metadados localmente (não altera o arquivo original)"
+                  onClick={() => setEditingMeta(true)}
+                  label="Editar info"
+                >
+                  <Pencil size={12} />
+                </IconButton>
+              </div>
+            </>
+          ) : (
+            <form className="seroma-meta-edit-form" onSubmit={handleSaveMetaDraft}>
+              <input
+                className="seroma-input seroma-input-num mono"
+                placeholder="BPM"
+                value={metaDraft.bpm}
+                onChange={(e) => setMetaDraft((d) => ({ ...d, bpm: e.target.value }))}
+              />
+              <input
+                className="seroma-input seroma-input-sm"
+                placeholder="Key (ex: G min)"
+                value={metaDraft.musical_key}
+                onChange={(e) => setMetaDraft((d) => ({ ...d, musical_key: e.target.value }))}
+              />
+              <input
+                className="seroma-input seroma-input-sm"
+                placeholder="Gênero"
+                value={metaDraft.genre}
+                onChange={(e) => setMetaDraft((d) => ({ ...d, genre: e.target.value }))}
+              />
+              <input
+                className="seroma-input seroma-input-sm"
+                placeholder="Instrumento"
+                value={metaDraft.instrument}
+                onChange={(e) => setMetaDraft((d) => ({ ...d, instrument: e.target.value }))}
+              />
+              <input
+                className="seroma-input seroma-input-sm"
+                placeholder="Tipo (Loop/Shot)"
+                value={metaDraft.sample_type}
+                onChange={(e) => setMetaDraft((d) => ({ ...d, sample_type: e.target.value }))}
+              />
+              <IconButton type="submit" active label="Salvar">
+                <Check size={13} />
+              </IconButton>
+              <IconButton onClick={() => setEditingMeta(false)} title="Cancelar">
+                <X size={13} />
+              </IconButton>
+            </form>
+          )}
+        </div>
+      ) : null}
     </section>
   );
 

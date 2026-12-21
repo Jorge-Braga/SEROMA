@@ -57,6 +57,7 @@ export interface SampleItem {
   folder: string;
   file_name: string;
   format: string;
+  size_bytes: number;
   duration_ms: number;
   sample_rate: number;
   channels: number;
