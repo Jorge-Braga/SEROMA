@@ -4,6 +4,7 @@ import {
   BootstrapInfo,
   DEFAULT_SESSION_STATE,
   EnvironmentId,
+  LanguageCode,
   SessionState,
 } from '../ipc/types';
 
@@ -22,6 +23,7 @@ interface SessionStore {
   toast: ToastItem | null;
   hydrate: () => Promise<void>;
   setActiveEnvironment: (env: EnvironmentId) => void;
+  setLanguage: (lang: LanguageCode) => void;
   updateLayout: (patch: Partial<Omit<SessionState, 'active_environment'>>) => void;
   showToast: (toast: Omit<ToastItem, 'id'>) => void;
   dismissToast: () => void;
@@ -51,6 +53,12 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
 
   setActiveEnvironment: (env) => {
     const next: SessionState = { ...get().session, active_environment: env };
+    set({ session: next });
+    persistSession(next);
+  },
+
+  setLanguage: (language) => {
+    const next: SessionState = { ...get().session, language };
     set({ session: next });
     persistSession(next);
   },

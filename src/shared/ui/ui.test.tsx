@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { EmptyState } from './EmptyState';
+import { LanguageSelector } from './LanguageSelector';
 import { ResizableSplitPane, clampSplitSize } from './ResizableSplitPane';
 import { ToastNotice } from './ToastNotice';
 
@@ -57,5 +58,20 @@ describe('Componentes reutilizáveis DEC-04', () => {
     );
     expect(screen.getByText('Biblioteca vazia')).toBeInTheDocument();
     expect(screen.getByText('Adicione uma pasta para começar.')).toBeInTheDocument();
+  });
+
+  it('LanguageSelector exibe opções textuais (sem bandeiras) e permite trocar idioma', () => {
+    const onChange = vi.fn();
+    render(<LanguageSelector value="pt" onChange={onChange} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Idioma da interface' }));
+    expect(screen.getByRole('option', { name: 'English' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Español' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Français' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Italiano' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: '中文' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('option', { name: '中文' }));
+    expect(onChange).toHaveBeenCalledWith('zh');
   });
 });

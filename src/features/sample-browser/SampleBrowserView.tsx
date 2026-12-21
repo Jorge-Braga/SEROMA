@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { ipcClient } from '../../shared/ipc/client';
+import { useI18n } from '../../shared/i18n/useI18n';
 import {
   SampleItem,
   SampleTransportState,
@@ -40,6 +41,19 @@ import { WaveformCanvas } from './WaveformCanvas';
 
 type SortField = 'name' | 'time' | 'key' | 'bpm';
 type SortDir = 'asc' | 'desc';
+
+const QUICK_GENRE_SUGGESTIONS = [
+  'House',
+  'Funk',
+  'Jazz',
+  'Soul',
+  'Hip-Hop',
+  'MPB',
+  'Trap',
+  'Techno',
+  'Disco',
+  'Rock',
+];
 
 function formatDuration(ms: number): string {
   if (!ms || ms <= 0) return '0:00';
@@ -70,6 +84,7 @@ function formatSampleRate(sr: number): string {
 }
 
 export function SampleBrowserView() {
+  const { t } = useI18n();
   const sidebarWidth = useSessionStore((s) => s.session.sample_sidebar_width);
   const inspectorHeight = useSessionStore((s) => s.session.sample_inspector_height);
   const updateLayout = useSessionStore((s) => s.updateLayout);
@@ -83,6 +98,9 @@ export function SampleBrowserView() {
   const [newCategoryName, setNewCategoryName] = useState('');
   const [newCategoryParentId, setNewCategoryParentId] = useState<number | null>(null);
   const [newCategoryAsGenre, setNewCategoryAsGenre] = useState(false);
+  const [renamingCatId, setRenamingCatId] = useState<number | null>(null);
+  const [renameCatValue, setRenameCatValue] = useState('');
+  const newCategoryInputRef = useRef<HTMLInputElement | null>(null);
 
   const [search, setSearch] = useState('');
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
@@ -143,6 +161,12 @@ export function SampleBrowserView() {
   });
 
   const [miniPeaks, setMiniPeaks] = useState<Record<number, [number, number][]>>({});
+  const miniPeaksRef = useRef<Record<number, [number, number][]>>({});
+  const waveQueueRef = useRef<SampleItem[]>([]);
+  const wavePendingIdsRef = useRef<Set<number>>(new Set());
+  const waveActiveCountRef = useRef(0);
+  const listContainerRef = useRef<HTMLDivElement | null>(null);
+  const sampleMapRef = useRef<Map<number, SampleItem>>(new Map());
   const [detailWave, setDetailWave] = useState<WaveformData | null>(null);
   const [bpmStretchEnabled, setBpmStretchEnabled] = useState(false);
   const [targetBpm, setTargetBpm] = useState(120);
@@ -267,40 +291,88 @@ export function SampleBrowserView() {
     };
   }, [selectedSample]);
 
-  useEffect(() => {
-    const visible = sortedSamples.slice(0, 30).filter((s) => !miniPeaks[s.id]);
-    if (visible.length === 0) return;
-    let cancelled = false;
-
-    // Carrega mini-waveforms em pequenos lotes de 3 para nao congestionar disco/SQLite
-    const runQueue = async () => {
-      for (let i = 0; i < visible.length && !cancelled; i += 3) {
-        const batch = visible.slice(i, i + 3);
-        const results = await Promise.allSettled(
-          batch.map((item) =>
-            ipcClient
-              .getSampleWaveform(item.id, item.path, item.fingerprint, 64)
-              .then((wf) => ({ id: item.id, peaks: wf.peaks })),
-          ),
-        );
-        if (cancelled) return;
-        const patch: Record<number, [number, number][]> = {};
-        for (const res of results) {
-          if (res.status === 'fulfilled') {
-            patch[res.value.id] = res.value.peaks;
-          }
-        }
-        if (Object.keys(patch).length > 0) {
-          setMiniPeaks((prev) => ({ ...prev, ...patch }));
-        }
+  // Fila controlada de mini-waveforms (nunca se autocancela quando miniPeaks atualiza)
+  const pumpWaveQueue = useCallback(() => {
+    const MAX_CONCURRENT = 4;
+    while (waveActiveCountRef.current < MAX_CONCURRENT && waveQueueRef.current.length > 0) {
+      const next = waveQueueRef.current.shift();
+      if (!next) break;
+      if (miniPeaksRef.current[next.id]) {
+        wavePendingIdsRef.current.delete(next.id);
+        continue;
       }
-    };
+      waveActiveCountRef.current += 1;
+      void ipcClient
+        .getSampleWaveform(next.id, next.path, next.fingerprint, 64)
+        .then((wf) => {
+          miniPeaksRef.current[next.id] = wf.peaks;
+          setMiniPeaks((prev) => ({ ...prev, [next.id]: wf.peaks }));
+        })
+        .catch(() => {})
+        .finally(() => {
+          wavePendingIdsRef.current.delete(next.id);
+          waveActiveCountRef.current = Math.max(0, waveActiveCountRef.current - 1);
+          pumpWaveQueue();
+        });
+    }
+  }, []);
 
-    void runQueue();
-    return () => {
-      cancelled = true;
-    };
-  }, [sortedSamples, miniPeaks]);
+  const enqueueWaveform = useCallback(
+    (item: SampleItem) => {
+      if (miniPeaksRef.current[item.id] || wavePendingIdsRef.current.has(item.id)) {
+        return;
+      }
+      wavePendingIdsRef.current.add(item.id);
+      waveQueueRef.current.push(item);
+      pumpWaveQueue();
+    },
+    [pumpWaveQueue],
+  );
+
+  // Carrega sob demanda todas as mini-waveforms visiveis ao abrir ou rolar a lista
+  useEffect(() => {
+    const map = new Map<number, SampleItem>();
+    for (const s of sortedSamples) {
+      map.set(s.id, s);
+    }
+    sampleMapRef.current = map;
+
+    // Pre-carrega imediatamente as primeiras 20 linhas visiveis
+    for (const item of sortedSamples.slice(0, 20)) {
+      enqueueWaveform(item);
+    }
+
+    if (typeof IntersectionObserver === 'undefined') {
+      for (const item of sortedSamples) {
+        enqueueWaveform(item);
+      }
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const idAttr = (entry.target as HTMLElement).dataset.sampleId;
+          if (!idAttr) continue;
+          const item = sampleMapRef.current.get(Number(idAttr));
+          if (item) enqueueWaveform(item);
+        }
+      },
+      {
+        root: listContainerRef.current,
+        rootMargin: '260px 0px',
+        threshold: 0.01,
+      },
+    );
+
+    for (const item of sortedSamples) {
+      const el = rowRefs.current[item.id];
+      if (el) observer.observe(el);
+    }
+
+    return () => observer.disconnect();
+  }, [enqueueWaveform, sortedSamples]);
 
   const handleCopyPaths = useCallback(
     (paths: string[], label?: string) => {
@@ -493,9 +565,11 @@ export function SampleBrowserView() {
           tone: 'ok',
         });
       } else {
+        // Quando criada dentro de um elemento (ex.: Kick -> House/Funk/Jazz), salva como kind='genre'
+        const kind = newCategoryParentId !== null ? 'genre' : 'category';
         await ipcClient.createVirtualCategory(
           newCategoryName.trim(),
-          newCategoryParentId === null ? 'category' : 'category',
+          kind,
           newCategoryParentId,
         );
         if (newCategoryParentId !== null) {
@@ -505,6 +579,39 @@ export function SampleBrowserView() {
       setNewCategoryName('');
       setNewCategoryParentId(null);
       setNewCategoryAsGenre(false);
+      await refreshLibrary();
+    } catch (err) {
+      showToast({ message: String(err), tone: 'error' });
+    }
+  };
+
+  const handleQuickAddSubgenre = async (parentId: number, genreName: string) => {
+    const exists = categories.some(
+      (c) => c.parent_id === parentId && c.name.toLowerCase() === genreName.toLowerCase(),
+    );
+    if (exists) {
+      setExpandedCats((prev) => ({ ...prev, [parentId]: true }));
+      return;
+    }
+    try {
+      await ipcClient.createVirtualCategory(genreName, 'genre', parentId);
+      setExpandedCats((prev) => ({ ...prev, [parentId]: true }));
+      await refreshLibrary();
+    } catch (err) {
+      showToast({ message: String(err), tone: 'error' });
+    }
+  };
+
+  const handleCommitRenameCategory = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (renamingCatId === null || !renameCatValue.trim()) {
+      setRenamingCatId(null);
+      return;
+    }
+    try {
+      await ipcClient.renameVirtualCategory(renamingCatId, renameCatValue.trim());
+      setRenamingCatId(null);
+      setRenameCatValue('');
       await refreshLibrary();
     } catch (err) {
       showToast({ message: String(err), tone: 'error' });
@@ -583,18 +690,30 @@ export function SampleBrowserView() {
               <span className="seroma-tree-spacer" />
             )}
 
-            <button
-              type="button"
-              className="seroma-nav-item"
-              data-active={selectedCategoryId === cat.id}
-              onClick={() => {
-                setSelectedFolder(null);
-                setSelectedCategoryId(selectedCategoryId === cat.id ? null : cat.id);
-              }}
-            >
-              {cat.kind === 'genre' ? <Music size={12} /> : <Folder size={12} />}
-              <span className="seroma-truncate">{cat.name}</span>
-            </button>
+            {renamingCatId === cat.id ? (
+              <form className="seroma-inline-form" onSubmit={handleCommitRenameCategory}>
+                <input
+                  className="seroma-input"
+                  autoFocus
+                  value={renameCatValue}
+                  onChange={(e) => setRenameCatValue(e.target.value)}
+                  onBlur={() => setRenamingCatId(null)}
+                />
+              </form>
+            ) : (
+              <button
+                type="button"
+                className="seroma-nav-item"
+                data-active={selectedCategoryId === cat.id}
+                onClick={() => {
+                  setSelectedFolder(null);
+                  setSelectedCategoryId(selectedCategoryId === cat.id ? null : cat.id);
+                }}
+              >
+                {cat.kind === 'genre' ? <Music size={12} /> : <Folder size={12} />}
+                <span className="seroma-truncate">{cat.name}</span>
+              </button>
+            )}
 
             {selectedIds.length > 0 ? (
               <IconButton
@@ -609,10 +728,12 @@ export function SampleBrowserView() {
                 <button
                   type="button"
                   className="seroma-tree-action-btn"
-                  title={`Criar subpasta em ${cat.name}`}
+                  title={`${t.addSubgenre} ${cat.name}`}
                   onClick={() => {
                     setNewCategoryAsGenre(false);
                     setNewCategoryParentId(cat.id);
+                    setExpandedCats((prev) => ({ ...prev, [cat.id]: true }));
+                    setTimeout(() => newCategoryInputRef.current?.focus(), 0);
                   }}
                 >
                   <FolderPlus size={11} />
@@ -620,7 +741,18 @@ export function SampleBrowserView() {
                 <button
                   type="button"
                   className="seroma-tree-action-btn"
-                  title={`Remover pasta virtual ${cat.name}`}
+                  title={`${t.rename} ${cat.name}`}
+                  onClick={() => {
+                    setRenamingCatId(cat.id);
+                    setRenameCatValue(cat.name);
+                  }}
+                >
+                  <Pencil size={11} />
+                </button>
+                <button
+                  type="button"
+                  className="seroma-tree-action-btn"
+                  title={`${t.remove} ${cat.name}`}
                   onClick={() =>
                     void ipcClient
                       .deleteVirtualCategory(cat.id)
@@ -679,11 +811,11 @@ export function SampleBrowserView() {
   const sidebar = (
     <section className="seroma-panel" aria-label="Navegação por coleções e raízes">
       <Toolbar
-        title="Navegador"
+        title={t.navigator}
         right={
           <IconButton
             active={favoritesOnly}
-            title="Filtrar favoritos"
+            title={t.favorites}
             onClick={() => setFavoritesOnly((v) => !v)}
           >
             <Heart size={13} fill={favoritesOnly ? 'currentColor' : 'none'} />
@@ -696,7 +828,7 @@ export function SampleBrowserView() {
         <form className="seroma-inline-form" onSubmit={handleQuickJumpPath}>
           <input
             className="seroma-input"
-            placeholder='Ir para pasta (ex: B:\Samples)...'
+            placeholder={t.jumpFolderPlaceholder}
             value={quickPathInput}
             onChange={(e) => setQuickPathInput(e.target.value)}
           />
@@ -715,7 +847,7 @@ export function SampleBrowserView() {
             setFavoritesOnly(false);
           }}
         >
-          <span>Toda a biblioteca indexada</span>
+          <span>{t.allIndexed}</span>
         </button>
 
         <FileSystemTree
@@ -733,8 +865,8 @@ export function SampleBrowserView() {
           onPasteIntoFolder={(dest) => void handlePasteIntoFolder(dest)}
         />
 
-        {/* 2. FAVORITOS & GÊNEROS / COLEÇÕES VIRTUAIS EMBAIXO (SEM CÓPIA FÍSICA) */}
-        <div className="seroma-section-label">Favoritos & Gêneros (Virtuais)</div>
+        {/* 2. FAVORITOS & ELEMENTOS COM SUBPASTAS DE GÊNERO EMBAIXO (SEM CÓPIA FÍSICA) */}
+        <div className="seroma-section-label">{t.favoritesAndFolders}</div>
         <button
           type="button"
           className="seroma-nav-item"
@@ -742,27 +874,61 @@ export function SampleBrowserView() {
           onClick={() => setFavoritesOnly((v) => !v)}
         >
           <Heart size={13} fill={favoritesOnly ? 'currentColor' : 'none'} />
-          <span>Favoritos</span>
+          <span>{t.favorites}</span>
         </button>
 
         {renderCategoryTree(null, 0)}
 
+        {newCategoryParentId !== null ? (
+          <div className="seroma-quick-genres">
+            <div className="seroma-quick-genres-head">
+              <span>
+                {t.quickGenresHint} →{' '}
+                <strong>
+                  {categories.find((c) => c.id === newCategoryParentId)?.name ?? ''}
+                </strong>
+              </span>
+              <button
+                type="button"
+                className="seroma-tree-action-btn"
+                title={t.cancel}
+                onClick={() => setNewCategoryParentId(null)}
+              >
+                <X size={11} />
+              </button>
+            </div>
+            <div className="seroma-chip-row">
+              {QUICK_GENRE_SUGGESTIONS.map((g) => (
+                <button
+                  key={g}
+                  type="button"
+                  className="seroma-chip-btn"
+                  onClick={() => void handleQuickAddSubgenre(newCategoryParentId, g)}
+                >
+                  + {g}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
         <form className="seroma-inline-form" onSubmit={handleCreateCategory}>
           <input
+            ref={newCategoryInputRef}
             className="seroma-input"
             placeholder={
               newCategoryParentId
-                ? `Subpasta em ${categories.find((c) => c.id === newCategoryParentId)?.name ?? ''}...`
+                ? `${t.newGenreSubfolderIn} ${categories.find((c) => c.id === newCategoryParentId)?.name ?? ''}...`
                 : newCategoryAsGenre
-                  ? 'Nome do gênero (com subpastas)...'
-                  : 'Nova pasta virtual...'
+                  ? `${t.genre}...`
+                  : t.newVirtualFolder
             }
             value={newCategoryName}
             onChange={(e) => setNewCategoryName(e.target.value)}
           />
           <IconButton
             active={newCategoryAsGenre}
-            title="Criar gênero completo com subpastas (Drums/Kick/Snare, Cordas/Bass/Guitar/Violão...)"
+            title="Criar gênero completo com subpastas"
             onClick={() => {
               setNewCategoryParentId(null);
               setNewCategoryAsGenre((v) => !v);
@@ -786,19 +952,19 @@ export function SampleBrowserView() {
             <Search size={13} />
             <input
               className="seroma-input"
-              placeholder="Buscar sample, instrumento, tonalidade..."
+              placeholder={t.searchSamples}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
             <input
               className="seroma-input seroma-input-sm"
-              placeholder="Gênero"
+              placeholder={t.genre}
               value={genreFilter}
               onChange={(e) => setGenreFilter(e.target.value)}
             />
             <input
               className="seroma-input seroma-input-sm"
-              placeholder="Instrumento"
+              placeholder={t.instrument}
               value={instrumentFilter}
               onChange={(e) => setInstrumentFilter(e.target.value)}
             />
@@ -808,10 +974,10 @@ export function SampleBrowserView() {
           <>
             {copiedPaths.length > 0 ? (
               <Badge tone="accent">
-                <Copy size={11} /> {copiedPaths.length} copiado(s) · Scroll na pasta cola
+                <Copy size={11} /> {copiedPaths.length} {t.copiedBadge}
               </Badge>
             ) : null}
-            <Badge tone="neutral">Modo A · Setas ↑/↓</Badge>
+            <Badge tone="neutral">{t.modeABadge}</Badge>
           </>
         }
       />
@@ -819,19 +985,15 @@ export function SampleBrowserView() {
       {sortedSamples.length === 0 ? (
         <EmptyState
           icon={<AudioLines size={28} />}
-          title={selectedFolder ? 'Nenhum sample direto nesta pasta' : 'Sample Browser pronto'}
-          description={
-            selectedFolder
-              ? `Os arquivos podem estar dentro das subpastas de ${selectedFolder}. Expanda na árvore à esquerda ou indexe as subpastas em segundo plano.`
-              : 'Navegue pelas unidades do computador à esquerda a partir da raiz ou cole o caminho de uma biblioteca. Seus arquivos originais nunca serão alterados.'
-          }
+          title={selectedFolder ? t.noDirectSamplesTitle : t.sampleBrowserReady}
+          description={selectedFolder ? t.noDirectSamplesDesc : t.sampleBrowserEmptyDesc}
           action={
             selectedFolder ? (
               <IconButton
                 active
                 disabled={indexingFolder}
                 onClick={() => void handleRecursiveIndex(selectedFolder)}
-                label={indexingFolder ? 'Indexando...' : 'Indexar subpastas desta pasta'}
+                label={indexingFolder ? t.indexing : t.indexSubfolders}
               />
             ) : undefined
           }
@@ -846,7 +1008,7 @@ export function SampleBrowserView() {
               data-active={sortField === 'name'}
               onClick={() => toggleSort('name')}
             >
-              <span>Sample</span>
+              <span>{t.colSample}</span>
               <ChevronsUpDown size={11} />
             </button>
             <span className="seroma-header-spacer" />
@@ -856,7 +1018,7 @@ export function SampleBrowserView() {
               data-active={sortField === 'time'}
               onClick={() => toggleSort('time')}
             >
-              <span>Time</span>
+              <span>{t.colTime}</span>
               <ChevronsUpDown size={11} />
             </button>
             <button
@@ -865,7 +1027,7 @@ export function SampleBrowserView() {
               data-active={sortField === 'key'}
               onClick={() => toggleSort('key')}
             >
-              <span>Key</span>
+              <span>{t.colKey}</span>
               <ChevronsUpDown size={11} />
             </button>
             <button
@@ -874,19 +1036,25 @@ export function SampleBrowserView() {
               data-active={sortField === 'bpm'}
               onClick={() => toggleSort('bpm')}
             >
-              <span>BPM</span>
+              <span>{t.colBpm}</span>
               <ChevronsUpDown size={11} />
             </button>
             <span />
           </div>
 
-          <div className="seroma-list" role="listbox" aria-label="Lista de samples">
+          <div
+            ref={listContainerRef}
+            className="seroma-list"
+            role="listbox"
+            aria-label="Lista de samples"
+          >
             {sortedSamples.map((item, idx) => {
               const isSelected = transport.selected_index === idx;
               const isChecked = selectedIds.includes(item.id);
               return (
                 <div
                   key={item.id}
+                  data-sample-id={item.id}
                   ref={(el) => {
                     rowRefs.current[item.id] = el;
                   }}
@@ -996,7 +1164,7 @@ export function SampleBrowserView() {
                       {openAddMenuFor === item.id ? (
                         <div className="seroma-popover-menu">
                           <div className="seroma-popover-title">
-                            Vincular em pastas (sem cópia)
+                            {t.linkFoldersNoCopy}
                           </div>
                           {flatCategoryOptions.map((opt) => {
                             const checked = item.category_ids.includes(opt.id);
@@ -1041,7 +1209,7 @@ export function SampleBrowserView() {
                               handleCopyPaths([item.path], item.file_name);
                             }}
                           >
-                            Copiar arquivo (colar em outro HD)
+                            {t.copyFileOtherHd}
                           </button>
                           <button
                             type="button"
@@ -1053,7 +1221,7 @@ export function SampleBrowserView() {
                               });
                             }}
                           >
-                            Arrastar para DAW
+                            {t.dragToDaw}
                           </button>
                           <button
                             type="button"
@@ -1065,7 +1233,7 @@ export function SampleBrowserView() {
                               });
                             }}
                           >
-                            Abrir no Windows Explorer
+                            {t.openInExplorer}
                           </button>
                         </div>
                       ) : null}
@@ -1083,13 +1251,13 @@ export function SampleBrowserView() {
   const inspectorArea = (
     <section className="seroma-panel" aria-label="Waveform ampliada e transporte">
       <Toolbar
-        title={selectedSample ? selectedSample.file_name : 'Waveform & Transporte'}
+        title={selectedSample ? selectedSample.file_name : t.waveformTransport}
         left={
           <>
             <IconButton
               active={transport.audition_active}
               onClick={() => void ipcClient.toggleSamplePlay().then(setTransport)}
-              label={transport.audition_active ? 'Pausar' : 'Tocar'}
+              label={transport.audition_active ? t.pause : t.play}
             >
               {transport.audition_active ? <Square size={13} /> : <Play size={13} />}
             </IconButton>
@@ -1098,7 +1266,7 @@ export function SampleBrowserView() {
               onClick={() =>
                 void ipcClient.setSampleLoop(!transport.loop_enabled).then(setTransport)
               }
-              label="Loop"
+              label={t.loop}
             >
               <Repeat size={13} />
             </IconButton>
@@ -1109,7 +1277,7 @@ export function SampleBrowserView() {
             <IconButton
               active={bpmStretchEnabled}
               onClick={() => setBpmStretchEnabled((v) => !v)}
-              label="Ajuste BPM"
+              label={t.bpmAdjust}
             />
             <input
               type="number"
@@ -1134,9 +1302,7 @@ export function SampleBrowserView() {
             onSeek={(ratio) => void ipcClient.seekSample(ratio)}
           />
         ) : (
-          <div className="seroma-wave-placeholder">
-            Selecione um sample para visualizar a waveform ampliada e suas informações técnicas.
-          </div>
+          <div className="seroma-wave-placeholder">{t.selectSampleHint}</div>
         )}
       </div>
 
@@ -1156,9 +1322,9 @@ export function SampleBrowserView() {
                 <span className="seroma-info-sep">·</span>
                 <span className="seroma-info-item">
                   {selectedSample.channels === 1
-                    ? 'Mono'
+                    ? t.mono
                     : selectedSample.channels >= 2
-                      ? 'Estéreo'
+                      ? t.stereo
                       : '—'}
                 </span>
                 <span className="seroma-info-sep">·</span>
@@ -1178,13 +1344,13 @@ export function SampleBrowserView() {
                   <strong>Key:</strong> {formatKeyLabel(selectedSample.musical_key)}
                 </span>
                 <span className="seroma-info-tag">
-                  <strong>Gênero:</strong> {selectedSample.genre ?? '—'}
+                  <strong>{t.genre}:</strong> {selectedSample.genre ?? '—'}
                 </span>
                 <span className="seroma-info-tag">
-                  <strong>Instr.:</strong> {selectedSample.instrument ?? '—'}
+                  <strong>{t.instrument}:</strong> {selectedSample.instrument ?? '—'}
                 </span>
                 <span className="seroma-info-tag">
-                  <strong>Tipo:</strong> {selectedSample.sample_type ?? '—'}
+                  <strong>{t.type}:</strong> {selectedSample.sample_type ?? '—'}
                 </span>
                 <span
                   className="seroma-info-path seroma-truncate"
@@ -1193,20 +1359,20 @@ export function SampleBrowserView() {
                   {selectedSample.folder}
                 </span>
                 <IconButton
-                  title="Abrir pasta no Windows Explorer"
+                  title={t.openInExplorer}
                   onClick={() =>
                     void ipcClient.revealInExplorer(selectedSample.path).catch((err) => {
                       showToast({ message: String(err), tone: 'error' });
                     })
                   }
-                  label="Explorer"
+                  label={t.explorer}
                 >
                   <ExternalLink size={12} />
                 </IconButton>
                 <IconButton
-                  title="Editar metadados localmente (não altera o arquivo original)"
+                  title={t.editInfo}
                   onClick={() => setEditingMeta(true)}
-                  label="Editar info"
+                  label={t.editInfo}
                 >
                   <Pencil size={12} />
                 </IconButton>
@@ -1228,26 +1394,26 @@ export function SampleBrowserView() {
               />
               <input
                 className="seroma-input seroma-input-sm"
-                placeholder="Gênero"
+                placeholder={t.genre}
                 value={metaDraft.genre}
                 onChange={(e) => setMetaDraft((d) => ({ ...d, genre: e.target.value }))}
               />
               <input
                 className="seroma-input seroma-input-sm"
-                placeholder="Instrumento"
+                placeholder={t.instrument}
                 value={metaDraft.instrument}
                 onChange={(e) => setMetaDraft((d) => ({ ...d, instrument: e.target.value }))}
               />
               <input
                 className="seroma-input seroma-input-sm"
-                placeholder="Tipo (Loop/Shot)"
+                placeholder={t.type}
                 value={metaDraft.sample_type}
                 onChange={(e) => setMetaDraft((d) => ({ ...d, sample_type: e.target.value }))}
               />
-              <IconButton type="submit" active label="Salvar">
+              <IconButton type="submit" active label={t.save}>
                 <Check size={13} />
               </IconButton>
-              <IconButton onClick={() => setEditingMeta(false)} title="Cancelar">
+              <IconButton onClick={() => setEditingMeta(false)} title={t.cancel}>
                 <X size={13} />
               </IconButton>
             </form>

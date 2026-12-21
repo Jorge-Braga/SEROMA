@@ -190,10 +190,16 @@ pub fn query_samples(storage: &Storage, filter: &SampleQueryFilter) -> AppResult
                 OR (
                     (SELECT kind FROM virtual_categories WHERE id = ?) = 'genre'
                     AND LOWER(COALESCE(s.genre_override, s.genre, '')) = LOWER((SELECT name FROM virtual_categories WHERE id = ?))
+                    AND (
+                        (SELECT parent_id FROM virtual_categories WHERE id = ?) IS NULL
+                        OR LOWER(COALESCE(s.instrument_override, s.instrument, '')) = LOWER(
+                            COALESCE((SELECT p.name FROM virtual_categories p WHERE p.id = (SELECT parent_id FROM virtual_categories WHERE id = ?)), '')
+                        )
+                    )
                 )
             )".into(),
         );
-        for _ in 0..6 {
+        for _ in 0..8 {
             values.push(Value::Integer(cat_id));
         }
     }
@@ -737,5 +743,25 @@ mod tests {
         )
         .expect("in funk after");
         assert!(in_funk_after.is_empty());
+
+        // Subpasta de genero dentro de um elemento (ex.: Kick -> Funk) filtra combinando ambos
+        let kick_funk =
+            create_virtual_category(&storage, "Funk", "genre", Some(kick.id)).expect("kick funk");
+        std::fs::write(
+            lib.join("Funk_Kick_118.wav"),
+            encode_wav_pcm16(&vec![0.3; 2205], 44_100, 1),
+        )
+        .expect("funk kick");
+        scan_sample_folder(&storage, &lib).expect("rescan");
+        let only_funk_kicks = query_samples(
+            &storage,
+            &SampleQueryFilter {
+                category_id: Some(kick_funk.id),
+                ..Default::default()
+            },
+        )
+        .expect("kick funk query");
+        assert_eq!(only_funk_kicks.len(), 1);
+        assert_eq!(only_funk_kicks[0].file_name, "Funk_Kick_118.wav");
     }
 }

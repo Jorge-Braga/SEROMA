@@ -1,4 +1,5 @@
 export type EnvironmentId = 'sample_browser' | 'midi_explorer';
+export type LanguageCode = 'pt' | 'en' | 'es' | 'fr' | 'it' | 'zh';
 
 export interface BootstrapInfo {
   app_name: string;
@@ -16,6 +17,7 @@ export interface SessionState {
   last_sample_folder?: string | null;
   last_midi_folder?: string | null;
   midi_group_versions: boolean;
+  language: LanguageCode;
 }
 
 export interface ModuleStatus {
@@ -201,4 +203,5 @@ export const DEFAULT_SESSION_STATE: SessionState = {
   last_sample_folder: null,
   last_midi_folder: null,
   midi_group_versions: false,
+  language: 'pt',
 };

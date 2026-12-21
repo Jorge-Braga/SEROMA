@@ -212,6 +212,10 @@ export const ipcClient = {
     return invoke<void>('sample_delete_category', { categoryId });
   },
 
+  async renameVirtualCategory(categoryId: number, newName: string): Promise<void> {
+    return invoke<void>('sample_rename_category', { categoryId, newName });
+  },
+
   async assignCategoriesBatch(sampleIds: number[], categoryIds: number[]): Promise<number> {
     return invoke<number>('sample_assign_categories_batch', { sampleIds, categoryIds });
   },

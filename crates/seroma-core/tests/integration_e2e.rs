@@ -206,6 +206,7 @@ fn end_to_end_preserves_originals_meets_latency_and_recovers_session_with_backup
         last_sample_folder: Some(samples_root.to_string_lossy().to_string()),
         last_midi_folder: Some(midi_dir.to_string_lossy().to_string()),
         midi_group_versions: true,
+        language: "pt".to_string(),
     };
     storage.save_session(&sess).expect("save session");
     let backup_path = storage.create_safe_backup(&backup_dir, 3).expect("backup");

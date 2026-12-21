@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "SEROMA — Menos cliques, mais música",
+        "title": "SEROMA — Sample & MIDI Explorer",
         "width": 1280,
         "height": 800,
         "minWidth": 960,

@@ -141,6 +141,7 @@ mod tests {
             last_sample_folder: Some("C:\\Samples".to_string()),
             last_midi_folder: Some("C:\\MIDI".to_string()),
             midi_group_versions: true,
+            language: "en".to_string(),
         };
         storage.save_session(&updated).expect("save session");
 
@@ -150,5 +151,6 @@ mod tests {
         assert_eq!(reloaded.sample_inspector_height, 240);
         assert_eq!(reloaded.midi_sidebar_width, 520);
         assert!(reloaded.midi_group_versions);
+        assert_eq!(reloaded.language, "en");
     }
 }

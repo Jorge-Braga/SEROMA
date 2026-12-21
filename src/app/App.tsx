@@ -1,9 +1,11 @@
 import { useEffect } from 'react';
 import { MidiExplorerView } from '../features/midi-explorer/MidiExplorerView';
 import { SampleBrowserView } from '../features/sample-browser/SampleBrowserView';
+import { useI18n } from '../shared/i18n/useI18n';
 import { useSessionStore } from '../shared/state/useSessionStore';
 import { AppShell } from '../shared/ui/AppShell';
 import { Badge } from '../shared/ui/Badge';
+import { LanguageSelector } from '../shared/ui/LanguageSelector';
 import { ToastNotice } from '../shared/ui/ToastNotice';
 
 export function App() {
@@ -13,6 +15,7 @@ export function App() {
   const hydrate = useSessionStore((s) => s.hydrate);
   const setActiveEnvironment = useSessionStore((s) => s.setActiveEnvironment);
   const dismissToast = useSessionStore((s) => s.dismissToast);
+  const { language, t, setLanguage } = useI18n();
 
   useEffect(() => {
     void hydrate();
@@ -36,29 +39,35 @@ export function App() {
   }, [setActiveEnvironment]);
 
   const envLabel =
-    activeEnvironment === 'sample_browser' ? 'Sample Browser' : 'MIDI Explorer';
+    activeEnvironment === 'sample_browser' ? t.envSampleBrowser : t.envMidiExplorer;
 
   return (
     <>
       <AppShell
         activeEnvironment={activeEnvironment}
         onChangeEnvironment={setActiveEnvironment}
+        subtitle={t.subtitle}
+        sampleLabel={t.envSampleBrowser}
+        midiLabel={t.envMidiExplorer}
         topRight={
-          <Badge mono tone="neutral">
-            v{bootstrap?.version ?? '0.1.0'}
-          </Badge>
+          <>
+            <LanguageSelector value={language} onChange={setLanguage} />
+            <Badge mono tone="neutral">
+              v{bootstrap?.version ?? '0.1.0'}
+            </Badge>
+          </>
         }
         statusLeft={
           <>
-            <span>Ambiente: <strong>{envLabel}</strong></span>
+            <span>
+              {t.statusEnv}: <strong>{envLabel}</strong>
+            </span>
             <span className="mono">
-              SQLite v{bootstrap?.db_schema_version ?? 1}
+              SQLite v{bootstrap?.db_schema_version ?? 4}
             </span>
           </>
         }
-        statusRight={
-          <span className="mono">Ctrl+1 Samples · Ctrl+2 MIDI</span>
-        }
+        statusRight={<span className="mono">{t.statusShortcuts}</span>}
       >
         {activeEnvironment === 'sample_browser' ? (
           <SampleBrowserView />

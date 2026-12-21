@@ -987,3 +987,109 @@ select:focus-visible,
   flex-wrap: wrap;
   gap: var(--space-2);
 }
+
+/* Seletor de idioma puramente textual (sem bandeirinhas — DEC-04) */
+.seroma-lang-selector {
+  position: relative;
+}
+
+.seroma-lang-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-app);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.seroma-lang-trigger:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.seroma-lang-menu {
+  position: absolute;
+  right: 0;
+  top: 28px;
+  min-width: 120px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: 4px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.seroma-lang-option {
+  width: 100%;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  text-align: left;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+
+.seroma-lang-option:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.seroma-lang-option[data-active='true'] {
+  color: var(--accent-primary);
+  background: var(--accent-primary-soft);
+  font-weight: 500;
+}
+
+/* Painel rapido de subpastas de genero dentro de um elemento */
+.seroma-quick-genres {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  margin: 4px 0;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.seroma-quick-genres-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.seroma-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.seroma-chip-btn {
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-app);
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.seroma-chip-btn:hover {
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+}

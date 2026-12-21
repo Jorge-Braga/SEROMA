@@ -16,9 +16,10 @@ describe('AppShell e alternância de ambientes', () => {
     });
   });
 
-  it('renderiza Sample Browser por padrão e alterna para MIDI Explorer por clique', async () => {
+  it('renderiza Sample & MIDI Explorer e alterna ambientes por clique', async () => {
     render(<App />);
     expect(await screen.findByText('Sample Browser pronto')).toBeInTheDocument();
+    expect(screen.getByText('Sample & MIDI Explorer')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /MIDI Explorer/i }));
     expect(screen.getByText('MIDI Explorer pronto')).toBeInTheDocument();

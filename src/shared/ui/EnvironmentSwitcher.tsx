@@ -4,9 +4,16 @@ import { EnvironmentId } from '../ipc/types';
 interface EnvironmentSwitcherProps {
   active: EnvironmentId;
   onChange: (env: EnvironmentId) => void;
+  sampleLabel?: string;
+  midiLabel?: string;
 }
 
-export function EnvironmentSwitcher({ active, onChange }: EnvironmentSwitcherProps) {
+export function EnvironmentSwitcher({
+  active,
+  onChange,
+  sampleLabel = 'Sample Browser',
+  midiLabel = 'MIDI Explorer',
+}: EnvironmentSwitcherProps) {
   return (
     <nav className="seroma-env-switcher" aria-label="Ambientes do SEROMA">
       <button
@@ -18,7 +25,7 @@ export function EnvironmentSwitcher({ active, onChange }: EnvironmentSwitcherPro
         onClick={() => onChange('sample_browser')}
       >
         <AudioLines size={14} />
-        <span>Sample Browser</span>
+        <span>{sampleLabel}</span>
         <span className="seroma-env-shortcut">Ctrl+1</span>
       </button>
 
@@ -31,7 +38,7 @@ export function EnvironmentSwitcher({ active, onChange }: EnvironmentSwitcherPro
         onClick={() => onChange('midi_explorer')}
       >
         <Piano size={14} />
-        <span>MIDI Explorer</span>
+        <span>{midiLabel}</span>
         <span className="seroma-env-shortcut">Ctrl+2</span>
       </button>
     </nav>

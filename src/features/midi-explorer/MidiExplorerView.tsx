@@ -14,6 +14,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import { ipcClient } from '../../shared/ipc/client';
+import { useI18n } from '../../shared/i18n/useI18n';
 import {
   InternalInstrument,
   MidiEditorSnapshot,
@@ -47,6 +48,7 @@ const QUANTIZE_OPTIONS: { id: QuantizeGrid; label: string }[] = [
 ];
 
 export function MidiExplorerView() {
+  const { t } = useI18n();
   const sidebarWidth = useSessionStore((s) => s.session.midi_sidebar_width);
   const groupVersions = useSessionStore((s) => s.session.midi_group_versions);
   const updateLayout = useSessionStore((s) => s.updateLayout);
@@ -170,14 +172,14 @@ export function MidiExplorerView() {
   const sidebar = (
     <section className="seroma-panel" aria-label="Navegação de raízes e biblioteca MIDI">
       <Toolbar
-        title="Biblioteca MIDI"
+        title={t.midiLibrary}
         right={
           <IconButton
             variant="midi"
             active={groupVersions}
             onClick={() => updateLayout({ midi_group_versions: !groupVersions })}
             title="Agrupamento visual opcional das versões (não altera arquivos físicos)"
-            label="Agrupar"
+            label={t.groupVersions}
           >
             <Layers size={13} />
           </IconButton>
@@ -199,12 +201,12 @@ export function MidiExplorerView() {
         />
 
         <div className="seroma-section-label">
-          Arquivos MIDI ({flatItems.length})
+          {t.midiFiles} ({flatItems.length})
         </div>
 
         {groups.length === 0 ? (
           <div className="seroma-tree-loading">
-            Selecione uma pasta na árvore acima para listar arquivos .mid.
+            {t.midiSelectFolderHint}
           </div>
         ) : groupVersions ? (
           groups.map((grp) => {
@@ -286,7 +288,7 @@ export function MidiExplorerView() {
                   void ipcClient.playMidi(true).then(() => setIsPlaying(true));
                 }
               }}
-              label={isPlaying ? 'Parar' : 'Tocar'}
+              label={isPlaying ? t.stop : t.play}
             >
               {isPlaying ? <Square size={13} /> : <Play size={13} />}
             </IconButton>
@@ -348,7 +350,7 @@ export function MidiExplorerView() {
                   )
                   .then(setSnapshot)
               }
-              label="Quantizar"
+              label={t.quantize}
             />
           </>
         }
@@ -356,14 +358,14 @@ export function MidiExplorerView() {
           <>
             <IconButton
               disabled={!snapshot?.can_undo}
-              title="Desfazer (Ctrl+Z)"
+              title={t.undo}
               onClick={() => void ipcClient.undoMidi().then(setSnapshot)}
             >
               <Undo2 size={14} />
             </IconButton>
             <IconButton
               disabled={!snapshot?.can_redo}
-              title="Refazer (Ctrl+Y)"
+              title={t.redo}
               onClick={() => void ipcClient.redoMidi().then(setSnapshot)}
             >
               <Redo2 size={14} />
@@ -377,7 +379,7 @@ export function MidiExplorerView() {
                 void handleDragToDaw();
               }}
               onDragStart={(e) => e.preventDefault()}
-              label="Arrastar DAW"
+              label={t.dragDaw}
             >
               <GripVertical size={14} />
             </IconButton>
@@ -385,7 +387,7 @@ export function MidiExplorerView() {
               active={!!snapshot?.dirty}
               disabled={!snapshot}
               onClick={() => void handleSaveVersion()}
-              label="Salvar versão"
+              label={t.saveVersion}
             >
               <Save size={14} />
             </IconButton>
@@ -396,8 +398,8 @@ export function MidiExplorerView() {
       {!snapshot || !activeTrack ? (
         <EmptyState
           icon={<Piano size={28} />}
-          title="MIDI Explorer pronto"
-          description="Navegue pelas unidades e pastas à esquerda a partir da raiz e selecione um arquivo .mid para ouvir com os 5 instrumentos internos, editar no Piano Roll e arrastar para Ableton Live ou FL Studio."
+          title={t.midiExplorerReady}
+          description={t.midiEmptyDesc}
         />
       ) : (
         <div className="seroma-midi-workspace">

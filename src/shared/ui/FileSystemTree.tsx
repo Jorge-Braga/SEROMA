@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { ipcClient } from '../ipc/client';
 import { FsEntry } from '../ipc/types';
+import { useI18n } from '../i18n/useI18n';
 
 interface FileSystemTreeProps {
   pinnedRoots: string[];
@@ -41,6 +42,7 @@ export function FileSystemTree({
   onRecursiveIndex,
   onPasteIntoFolder,
 }: FileSystemTreeProps) {
+  const { t } = useI18n();
   const [systemRoots, setSystemRoots] = useState<FsEntry[]>([]);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [childrenMap, setChildrenMap] = useState<Record<string, FsEntry[]>>({});
@@ -243,7 +245,7 @@ export function FileSystemTree({
     <div className="seroma-fs-tree" role="tree" aria-label="Árvore de diretórios e raízes">
       {pinnedRoots.length > 0 ? (
         <>
-          <div className="seroma-section-label">Raízes fixadas</div>
+          <div className="seroma-section-label">{t.pinnedRoots}</div>
           {pinnedRoots.map((rootPath) =>
             renderNode(
               {
@@ -261,12 +263,12 @@ export function FileSystemTree({
 
       {quickAccess.length > 0 ? (
         <>
-          <div className="seroma-section-label">Acesso rápido</div>
+          <div className="seroma-section-label">{t.quickAccess}</div>
           {quickAccess.map((entry) => renderNode(entry, 0, false))}
         </>
       ) : null}
 
-      <div className="seroma-section-label">Computador (Raízes)</div>
+      <div className="seroma-section-label">{t.computerRoots}</div>
       {drives.length === 0 ? (
         <div className="seroma-tree-loading">Unidades disponíveis no app desktop</div>
       ) : (
