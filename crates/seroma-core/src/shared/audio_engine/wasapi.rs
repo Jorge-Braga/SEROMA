@@ -227,17 +227,139 @@ pub mod platform {
 #[cfg(not(windows))]
 pub mod platform {
     use std::sync::{Arc, Mutex};
-    use crate::shared::audio_engine::mixer::AudioMixer;
-    use crate::shared::error::AppResult;
 
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    use cpal::{SampleFormat, Stream, StreamConfig};
+
+    use crate::shared::audio_engine::mixer::AudioMixer;
+    use crate::shared::error::{AppError, AppResult};
+
+    /// Saida de audio nativa CoreAudio (macOS) / ALSA-Pulse (Linux) via cpal (Apache-2.0).
     pub struct WarmAudioOutput {
         pub sample_rate: u32,
+        _stream: Stream,
     }
+
+    // Safety: o handle do Stream e mantido apenas para preservar o callback de audio vivo
+    // durante o ciclo de vida do AppState, sem acesso concorrente apos a criacao.
+    unsafe impl Send for WarmAudioOutput {}
+    unsafe impl Sync for WarmAudioOutput {}
 
     impl WarmAudioOutput {
         pub fn start(mixer: Arc<Mutex<AudioMixer>>) -> AppResult<Self> {
-            let sr = mixer.lock().map(|m| m.sample_rate()).unwrap_or(48_000);
-            Ok(Self { sample_rate: sr })
+            let host = cpal::default_host();
+            let device = host
+                .default_output_device()
+                .ok_or_else(|| AppError::Audio("Nenhum dispositivo de saida de audio encontrado".into()))?;
+            let supported = device
+                .default_output_config()
+                .map_err(|e| AppError::Audio(format!("Falha ao consultar config de audio: {e}")))?;
+
+            let sample_rate = supported.sample_rate().0;
+            let device_ch = (supported.channels() as usize).max(1);
+            let config: StreamConfig = supported.clone().into();
+
+            let err_fn = |err| {
+                eprintln!("[SEROMA CoreAudio/CPAL] erro no stream de audio: {err}");
+            };
+
+            let stream = match supported.sample_format() {
+                SampleFormat::F32 => {
+                    let m = Arc::clone(&mixer);
+                    device.build_output_stream(
+                        &config,
+                        move |out: &mut [f32], _| {
+                            let frames = out.len() / device_ch;
+                            let mut stereo = vec![0.0f32; frames * 2];
+                            if let Ok(mut guard) = m.lock() {
+                                guard.render_into(&mut stereo);
+                            }
+                            for f in 0..frames {
+                                let l = stereo[f * 2];
+                                let r = stereo[f * 2 + 1];
+                                out[f * device_ch] = l;
+                                if device_ch > 1 {
+                                    out[f * device_ch + 1] = r;
+                                }
+                                for c in 2..device_ch {
+                                    out[f * device_ch + c] = 0.0;
+                                }
+                            }
+                        },
+                        err_fn,
+                        None,
+                    )
+                }
+                SampleFormat::I16 => {
+                    let m = Arc::clone(&mixer);
+                    device.build_output_stream(
+                        &config,
+                        move |out: &mut [i16], _| {
+                            let frames = out.len() / device_ch;
+                            let mut stereo = vec![0.0f32; frames * 2];
+                            if let Ok(mut guard) = m.lock() {
+                                guard.render_into(&mut stereo);
+                            }
+                            for f in 0..frames {
+                                let l = (stereo[f * 2].clamp(-1.0, 1.0) * 32767.0) as i16;
+                                let r = (stereo[f * 2 + 1].clamp(-1.0, 1.0) * 32767.0) as i16;
+                                out[f * device_ch] = l;
+                                if device_ch > 1 {
+                                    out[f * device_ch + 1] = r;
+                                }
+                                for c in 2..device_ch {
+                                    out[f * device_ch + c] = 0;
+                                }
+                            }
+                        },
+                        err_fn,
+                        None,
+                    )
+                }
+                SampleFormat::U16 => {
+                    let m = Arc::clone(&mixer);
+                    device.build_output_stream(
+                        &config,
+                        move |out: &mut [u16], _| {
+                            let frames = out.len() / device_ch;
+                            let mut stereo = vec![0.0f32; frames * 2];
+                            if let Ok(mut guard) = m.lock() {
+                                guard.render_into(&mut stereo);
+                            }
+                            for f in 0..frames {
+                                let l = ((stereo[f * 2].clamp(-1.0, 1.0) * 0.5 + 0.5) * 65535.0)
+                                    as u16;
+                                let r = ((stereo[f * 2 + 1].clamp(-1.0, 1.0) * 0.5 + 0.5)
+                                    * 65535.0) as u16;
+                                out[f * device_ch] = l;
+                                if device_ch > 1 {
+                                    out[f * device_ch + 1] = r;
+                                }
+                                for c in 2..device_ch {
+                                    out[f * device_ch + c] = 32768;
+                                }
+                            }
+                        },
+                        err_fn,
+                        None,
+                    )
+                }
+                other => {
+                    return Err(AppError::Audio(format!(
+                        "Formato de amostra de saida nao suportado: {other:?}"
+                    )));
+                }
+            }
+            .map_err(|e| AppError::Audio(format!("Falha ao construir stream de audio: {e}")))?;
+
+            stream
+                .play()
+                .map_err(|e| AppError::Audio(format!("Falha ao iniciar stream de audio: {e}")))?;
+
+            Ok(Self {
+                sample_rate,
+                _stream: stream,
+            })
         }
     }
 }

@@ -17,3 +17,6 @@ tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 seroma-core = { path = "../crates/seroma-core" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+drag = "2.1"

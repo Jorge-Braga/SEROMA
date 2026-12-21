@@ -14,6 +14,8 @@ src-tauri/gen/
 *.db-shm
 *.db-wal
 .seroma-dev/
+seroma-data/
+dist-release/
 
 # Editor / OS
 .vscode/*

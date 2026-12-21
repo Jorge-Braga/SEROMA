@@ -43,7 +43,44 @@ pub fn list_system_roots() -> Vec<FsEntry> {
         }
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        // No macOS, HDs externos e SSDs de samples sao montados em /Volumes
+        let volumes_dir = Path::new("/Volumes");
+        if let Ok(rd) = fs::read_dir(volumes_dir) {
+            let mut vols: Vec<FsEntry> = rd
+                .flatten()
+                .filter_map(|entry| {
+                    let p = entry.path();
+                    if !p.is_dir() {
+                        return None;
+                    }
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if name.starts_with('.') {
+                        return None;
+                    }
+                    Some(FsEntry {
+                        path: p.to_string_lossy().to_string(),
+                        name,
+                        kind: FsEntryKind::Drive,
+                        has_children: true,
+                    })
+                })
+                .collect();
+            vols.sort_by_key(|a| a.name.to_ascii_lowercase());
+            entries.extend(vols);
+        }
+        if entries.is_empty() {
+            entries.push(FsEntry {
+                path: "/".to_string(),
+                name: "Macintosh HD (/)".to_string(),
+                kind: FsEntryKind::Drive,
+                has_children: true,
+            });
+        }
+    }
+
+    #[cfg(all(not(windows), not(target_os = "macos")))]
     {
         entries.push(FsEntry {
             path: "/".to_string(),
@@ -134,9 +171,26 @@ pub fn reveal_in_explorer(path: &Path) -> AppResult<()> {
         Ok(())
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     {
-        let _ = path;
+        let mut cmd = std::process::Command::new("open");
+        if path.is_file() {
+            cmd.arg("-R").arg(path);
+        } else {
+            cmd.arg(path);
+        }
+        cmd.spawn()?;
+        Ok(())
+    }
+
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        let target = if path.is_file() {
+            path.parent().unwrap_or(path)
+        } else {
+            path
+        };
+        let _ = std::process::Command::new("xdg-open").arg(target).spawn();
         Ok(())
     }
 }

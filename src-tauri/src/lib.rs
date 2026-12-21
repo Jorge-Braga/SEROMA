@@ -358,17 +358,10 @@ fn sample_update_metadata_batch(
 #[tauri::command]
 async fn sample_drag_to_daw(
     app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     path: String,
 ) -> AppResult<DragOutcome> {
-    let (tx, rx) = std::sync::mpsc::channel::<AppResult<DragOutcome>>();
-    app.run_on_main_thread(move || {
-        let res = start_native_file_drag(Path::new(&path));
-        let _ = tx.send(res);
-    })
-    .map_err(|e| AppError::Internal(format!("Falha ao despachar drag na UI thread: {e}")))?;
-
-    rx.recv()
-        .map_err(|_| AppError::Internal("Canal de drag-and-drop interrompido".into()))?
+    dispatch_native_file_drag(app, window, PathBuf::from(path))
 }
 
 // ============================================================================
@@ -715,6 +708,7 @@ fn midi_redo(state: State<'_, AppState>) -> AppResult<MidiEditorSnapshot> {
 #[tauri::command]
 async fn midi_drag_to_daw(
     app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
 ) -> AppResult<(DragOutcome, MidiEditorSnapshot)> {
     let (staged_path, snap) = {
@@ -729,16 +723,7 @@ async fn midi_drag_to_daw(
         (path, editor.snapshot())
     };
 
-    let (tx, rx) = std::sync::mpsc::channel::<AppResult<DragOutcome>>();
-    app.run_on_main_thread(move || {
-        let res = start_native_file_drag(&staged_path);
-        let _ = tx.send(res);
-    })
-    .map_err(|e| AppError::Internal(format!("Falha ao despachar drag MIDI na UI thread: {e}")))?;
-
-    let outcome = rx
-        .recv()
-        .map_err(|_| AppError::Internal("Canal de drag-and-drop MIDI interrompido".into()))??;
+    let outcome = dispatch_native_file_drag(app, window, staged_path)?;
     Ok((outcome, snap))
 }
 
@@ -786,7 +771,97 @@ fn midi_dismiss_save_offer(state: State<'_, AppState>) -> AppResult<MidiEditorSn
     })
 }
 
+fn dispatch_native_file_drag(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    path: PathBuf,
+) -> AppResult<DragOutcome> {
+    if !path.exists() {
+        return Err(AppError::Validation(format!(
+            "Arquivo para arraste nao encontrado: {}",
+            path.display()
+        )));
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let (tx, rx) = std::sync::mpsc::channel::<AppResult<DragOutcome>>();
+        let tx_done = std::sync::Arc::new(Mutex::new(Some(tx)));
+        let tx_cb = std::sync::Arc::clone(&tx_done);
+
+        app.run_on_main_thread(move || {
+            let icon = drag::Image::Raw(include_bytes!("../icons/32x32.png").to_vec());
+            let item = drag::DragItem::Files(vec![path]);
+            let res = drag::start_drag(
+                &window,
+                item,
+                icon,
+                move |result, _pos| {
+                    let outcome = match result {
+                        drag::DragResult::Dropped => DragOutcome::Copied,
+                        drag::DragResult::Cancel => DragOutcome::Cancelled,
+                    };
+                    if let Ok(mut slot) = tx_cb.lock() {
+                        if let Some(sender) = slot.take() {
+                            let _ = sender.send(Ok(outcome));
+                        }
+                    }
+                },
+                drag::Options::default(),
+            );
+            if let Err(err) = res {
+                if let Ok(mut slot) = tx_done.lock() {
+                    if let Some(sender) = slot.take() {
+                        let _ = sender.send(Err(AppError::Internal(format!(
+                            "Drag-and-drop macOS falhou: {err}"
+                        ))));
+                    }
+                }
+            }
+        })
+        .map_err(|e| AppError::Internal(format!("Falha ao despachar drag na UI thread: {e}")))?;
+
+        rx.recv()
+            .map_err(|_| AppError::Internal("Canal de drag-and-drop interrompido".into()))?
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+        let (tx, rx) = std::sync::mpsc::channel::<AppResult<DragOutcome>>();
+        app.run_on_main_thread(move || {
+            let res = start_native_file_drag(&path);
+            let _ = tx.send(res);
+        })
+        .map_err(|e| AppError::Internal(format!("Falha ao despachar drag na UI thread: {e}")))?;
+
+        rx.recv()
+            .map_err(|_| AppError::Internal("Canal de drag-and-drop interrompido".into()))?
+    }
+}
+
+/// Detecta automaticamente o modo portatil (ex.: pendrive ou HD externo de samples).
+/// Se existir `portable.txt`, `portable.flag` ou a pasta `seroma-data` ao lado do executavel,
+/// grava todo o banco SQLite e backups em `<pasta_do_exe>/seroma-data`.
+fn detect_portable_data_dir(exe_dir: &Path) -> Option<PathBuf> {
+    let data_dir = exe_dir.join("seroma-data");
+    if exe_dir.join("portable.txt").exists()
+        || exe_dir.join("portable.flag").exists()
+        || data_dir.is_dir()
+    {
+        return Some(data_dir);
+    }
+    None
+}
+
 fn resolve_data_dir(app: &tauri::AppHandle) -> PathBuf {
+    if let Ok(exe_path) = std::env::current_exe() {
+        if let Some(exe_dir) = exe_path.parent() {
+            if let Some(portable_dir) = detect_portable_data_dir(exe_dir) {
+                return portable_dir;
+            }
+        }
+    }
     match app.path().app_data_dir() {
         Ok(dir) => dir,
         Err(_) => PathBuf::from(".seroma-dev"),
@@ -891,4 +966,32 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("Erro ao executar aplicacao SEROMA");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_portable_mode_via_marker_or_data_folder() {
+        let base = std::env::temp_dir().join(format!(
+            "seroma_portable_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).expect("create temp");
+
+        assert!(detect_portable_data_dir(&base).is_none());
+
+        std::fs::write(base.join("portable.txt"), "1").expect("write portable.txt");
+        assert_eq!(detect_portable_data_dir(&base), Some(base.join("seroma-data")));
+
+        std::fs::remove_file(base.join("portable.txt")).expect("remove portable.txt");
+        assert!(detect_portable_data_dir(&base).is_none());
+
+        std::fs::create_dir_all(base.join("seroma-data")).expect("create seroma-data");
+        assert_eq!(detect_portable_data_dir(&base), Some(base.join("seroma-data")));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

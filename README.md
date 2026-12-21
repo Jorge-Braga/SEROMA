@@ -1,10 +1,12 @@
 # SEROMA — Sample & MIDI Explorer
 
-> **A música é de todos, a criatividade é de cada um.**
+> **SEROMA — Homenagem a SEbastião ROdrigues MAia**, o grande **Tim Maia**, o maior Soul Man da música brasileira.
+>
+> *A música é de todos, a criatividade é de cada um.*
 
 **SEROMA** é um aplicativo desktop leve, offline e gratuito destinado à exploração, audição, organização e edição não destrutiva de **samples** e **arquivos MIDI**.
 
-Seu nome é uma homenagem a **Sebastião Rodrigues Maia**, o grande **Tim Maia** — **o maior Soul Man da música brasileira**.
+Seu nome é a abreviatura em homenagem a **SE**bastião **RO**drigues **MA**ia (**Tim Maia**).
 
 ---
 
@@ -45,9 +47,25 @@ O SEROMA não pretende substituir uma DAW. Seu propósito é oferecer um ambient
 ## Stack Tecnológica
 
 - **Núcleo nativo:** Tauri v2 + Rust + SQLite (modo WAL + FTS5)
-- **Áudio:** WASAPI Shared no Windows; decodificadores WAV, AIFF, FLAC, MP3 e OGG
+- **Áudio:** WASAPI Shared no Windows e CoreAudio no macOS (`cpal`); decodificadores WAV, AIFF, FLAC, MP3 e OGG
 - **Interface:** TypeScript + React + Canvas 2D
-- **Plataforma prioritária na v1:** Windows (arquitetura modular preparada para macOS/Linux)
+- **Plataformas:** Windows (Portátil e Instalador) e macOS Universal (`.dmg` — Apple Silicon M1–M4 + Intel)
+
+---
+
+## Como Usar (Portátil Windows e macOS `.dmg`)
+
+### Windows — Versão Portátil (sem instalação)
+1. Baixe e extraia `SEROMA-Portable-win-x64.zip` (ou gere localmente com `powershell -ExecutionPolicy Bypass -File .\scripts\package-portable.ps1`).
+2. Mantenha `seroma.exe` junto do arquivo `portable.txt` (ou da pasta `seroma-data/`).
+3. Dê dois cliques em **`seroma.exe`** — todo o banco de dados (`seroma.db`), favoritos, subpastas de gênero e cache de waveforms ficam salvos dentro de `seroma-data/` ao lado do executável, prontos para levar no pendrive ou HD externo de samples para qualquer PC.
+   - *(Se preferir o modo instalado padrão, basta remover `portable.txt` e a pasta `seroma-data/` que o SEROMA passa a salvar em `%APPDATA%`.)*
+4. Na primeira execução em um PC novo, se o **Windows Defender SmartScreen** exibir aviso (comum em apps gratuitos sem certificado pago), clique em **Mais informações → Executar assim mesmo**.
+
+### macOS — Versão Universal (`.dmg` — Apple Silicon e Intel)
+1. Baixe **`SEROMA_universal.dmg`** na página de **Releases** do GitHub.
+2. Abra o `.dmg` e arraste **SEROMA** para a pasta **Aplicativos** (*Applications*).
+3. Na primeira abertura, caso o macOS Gatekeeper exiba aviso de *"desenvolvedor não identificado"* (padrão em softwares gratuitos sem assinatura paga da Apple Developer), clique com o **botão direito** no ícone do SEROMA em Aplicativos → **Abrir** (ou execute `xattr -cr /Applications/SEROMA.app` no Terminal).
 
 ---
 
