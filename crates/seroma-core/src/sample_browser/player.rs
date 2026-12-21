@@ -2,6 +2,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::sample_browser::timestretch::time_stretch_stereo_bpm;
+use crate::shared::audio_engine::decoder::decode_audio_file;
 use crate::shared::audio_engine::AudioEngine;
 use crate::shared::error::AppResult;
 
@@ -37,6 +39,29 @@ impl SampleBrowserPlayer {
         self.state.selected_path = Some(path.to_string_lossy().to_string());
         self.state.audition_active = true;
         engine.play_file(path, self.state.loop_enabled)?;
+        Ok(self.state())
+    }
+
+    pub fn play_with_manual_bpm(
+        &mut self,
+        engine: &AudioEngine,
+        index: usize,
+        path: &Path,
+        original_bpm: f64,
+        target_bpm: f64,
+    ) -> AppResult<SampleTransportState> {
+        self.state.selected_index = Some(index);
+        self.state.selected_path = Some(path.to_string_lossy().to_string());
+        self.state.audition_active = true;
+        let decoded = decode_audio_file(path)?;
+        let stereo = decoded.to_stereo_resampled(engine.output_sample_rate());
+        let stretched = time_stretch_stereo_bpm(
+            &stereo,
+            engine.output_sample_rate(),
+            original_bpm,
+            target_bpm,
+        );
+        engine.play_stereo_pcm(stretched, self.state.loop_enabled)?;
         Ok(self.state())
     }
 

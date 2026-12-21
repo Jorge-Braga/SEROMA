@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use walkdir::WalkDir;
 
+use crate::sample_browser::metadata::{extract_sample_metadata, ExtractedMetadata};
 use crate::shared::audio_engine::decoder::{decode_audio_file, AudioFormat};
 use crate::shared::error::AppResult;
 use crate::shared::storage::Storage;
@@ -44,6 +45,7 @@ struct ScannedFile {
     duration_ms: i64,
     sample_rate: i64,
     channels: i64,
+    meta: ExtractedMetadata,
 }
 
 /// Fingerprint rapido e nao destrutivo (tamanho + SHA-256 dos primeiros e ultimos 16 KB).
@@ -123,7 +125,7 @@ pub fn scan_sample_folder(storage: &Storage, root: &Path) -> AppResult<ScanRepor
 
     enum PrepOutcome {
         Unchanged,
-        Ready(ScannedFile),
+        Ready(Box<ScannedFile>),
         Failed,
     }
 
@@ -176,8 +178,9 @@ pub fn scan_sample_folder(storage: &Storage, root: &Path) -> AppResult<ScanRepor
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_default();
+            let extracted = extract_sample_metadata(path);
 
-            PrepOutcome::Ready(ScannedFile {
+            PrepOutcome::Ready(Box::new(ScannedFile {
                 path: path_str,
                 folder,
                 file_name,
@@ -188,7 +191,8 @@ pub fn scan_sample_folder(storage: &Storage, root: &Path) -> AppResult<ScanRepor
                 duration_ms,
                 sample_rate,
                 channels,
-            })
+                meta: extracted,
+            }))
         })
         .collect();
 
@@ -284,8 +288,10 @@ pub fn scan_sample_folder(storage: &Storage, root: &Path) -> AppResult<ScanRepor
                     "
                     INSERT INTO samples (
                         path, folder, file_name, format, size_bytes, mtime_secs,
-                        fingerprint, duration_ms, sample_rate, channels, indexed_at
-                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, datetime('now'))
+                        fingerprint, duration_ms, sample_rate, channels,
+                        bpm, musical_key, genre, subgenre, instrument, sample_type,
+                        indexed_at
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, datetime('now'))
                     ",
                     params![
                         file.path,
@@ -297,7 +303,13 @@ pub fn scan_sample_folder(storage: &Storage, root: &Path) -> AppResult<ScanRepor
                         file.fingerprint,
                         file.duration_ms,
                         file.sample_rate,
-                        file.channels
+                        file.channels,
+                        file.meta.bpm,
+                        file.meta.musical_key,
+                        file.meta.genre,
+                        file.meta.subgenre,
+                        file.meta.instrument,
+                        file.meta.sample_type
                     ],
                 )?;
                 report.inserted += 1;

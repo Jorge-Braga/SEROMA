@@ -1,5 +1,8 @@
+pub mod catalog;
+pub mod metadata;
 pub mod player;
 pub mod scanner;
+pub mod timestretch;
 pub mod waveform;
 
 use crate::shared::contracts::{EnvironmentId, ModuleStatus};
@@ -8,8 +11,8 @@ pub fn build_status() -> ModuleStatus {
     ModuleStatus {
         module: EnvironmentId::SampleBrowser,
         ready: true,
-        stage: "etapa-02".to_string(),
-        message: "Sample Browser ativo (scanner incremental, cache de waveforms e Modo A)."
+        stage: "etapa-03".to_string(),
+        message: "Sample Browser completo (FTS5, filtros, categorias virtuais, lote e BPM WSOLA)."
             .to_string(),
     }
 }

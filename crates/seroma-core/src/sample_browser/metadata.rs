@@ -1,0 +1,280 @@
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
+use std::sync::OnceLock;
+
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ExtractedMetadata {
+    pub bpm: Option<f64>,
+    pub musical_key: Option<String>,
+    pub genre: Option<String>,
+    pub subgenre: Option<String>,
+    pub instrument: Option<String>,
+    pub sample_type: Option<String>,
+}
+
+/// Extrai metadados combinando leitura interna (chunks RIFF em WAV) e inferencia heuristica
+/// por nome do arquivo e caminho da pasta, sem jamais modificar o arquivo original.
+pub fn extract_sample_metadata(path: &Path) -> ExtractedMetadata {
+    let mut meta = extract_embedded_wav_metadata(path).unwrap_or_default();
+    let heuristic = infer_metadata_from_path(path);
+
+    if meta.bpm.is_none() {
+        meta.bpm = heuristic.bpm;
+    }
+    if meta.musical_key.is_none() {
+        meta.musical_key = heuristic.musical_key;
+    }
+    if meta.genre.is_none() {
+        meta.genre = heuristic.genre;
+    }
+    if meta.subgenre.is_none() {
+        meta.subgenre = heuristic.subgenre;
+    }
+    if meta.instrument.is_none() {
+        meta.instrument = heuristic.instrument;
+    }
+    if meta.sample_type.is_none() {
+        meta.sample_type = heuristic.sample_type;
+    }
+    meta
+}
+
+fn extract_embedded_wav_metadata(path: &Path) -> Option<ExtractedMetadata> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    if ext != "wav" && ext != "wave" {
+        return None;
+    }
+    let mut file = File::open(path).ok()?;
+    // Le no maximo 512KB de cabecalhos/chunks (evita ler WAV gigante inteiro para tags)
+    let mut buf = Vec::new();
+    file.by_ref().take(512 * 1024).read_to_end(&mut buf).ok()?;
+    if buf.len() < 12 || &buf[0..4] != b"RIFF" || &buf[8..12] != b"WAVE" {
+        return None;
+    }
+
+    let mut meta = ExtractedMetadata::default();
+    let mut pos = 12usize;
+    while pos + 8 <= buf.len() {
+        let id = &buf[pos..pos + 4];
+        let size = u32::from_le_bytes([buf[pos + 4], buf[pos + 5], buf[pos + 6], buf[pos + 7]]) as usize;
+        pos += 8;
+        if pos + size > buf.len() {
+            break;
+        }
+        let chunk = &buf[pos..pos + size];
+
+        if id == b"acid" && chunk.len() >= 24 {
+            let tempo = f32::from_le_bytes([chunk[20], chunk[21], chunk[22], chunk[23]]) as f64;
+            if (40.0..=260.0).contains(&tempo) {
+                meta.bpm = Some((tempo * 10.0).round() / 10.0);
+            }
+        } else if id == b"smpl" && chunk.len() >= 16 {
+            let midi_unity = u32::from_le_bytes([chunk[12], chunk[13], chunk[14], chunk[15]]);
+            if midi_unity <= 127 && midi_unity != 60 {
+                meta.musical_key = Some(midi_note_to_key_name(midi_unity as u8).to_string());
+            }
+        } else if id == b"LIST" && chunk.len() >= 4 && &chunk[0..4] == b"INFO" {
+            let mut sub = 4usize;
+            while sub + 8 <= chunk.len() {
+                let sid = &chunk[sub..sub + 4];
+                let ssize = u32::from_le_bytes([
+                    chunk[sub + 4],
+                    chunk[sub + 5],
+                    chunk[sub + 6],
+                    chunk[sub + 7],
+                ]) as usize;
+                sub += 8;
+                if sub + ssize > chunk.len() {
+                    break;
+                }
+                if sid == b"IGNR" {
+                    let raw = String::from_utf8_lossy(&chunk[sub..sub + ssize]);
+                    let trimmed = raw.trim_matches('\0').trim();
+                    if !trimmed.is_empty() {
+                        meta.genre = Some(trimmed.to_string());
+                    }
+                }
+                sub += ssize + (ssize % 2);
+            }
+        }
+
+        pos += size + (size % 2);
+    }
+
+    Some(meta)
+}
+
+fn midi_note_to_key_name(note: u8) -> &'static str {
+    const NAMES: [&str; 12] = [
+        "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B",
+    ];
+    NAMES[(note % 12) as usize]
+}
+
+pub fn infer_metadata_from_path(path: &Path) -> ExtractedMetadata {
+    static BPM_RE: OnceLock<Regex> = OnceLock::new();
+    static KEY_RE: OnceLock<Regex> = OnceLock::new();
+
+    let bpm_re = BPM_RE.get_or_init(|| {
+        Regex::new(r"(?i)(?:^|[\s_\-\(\[])(\d{2,3}(?:\.\d)?)\s*bpm(?:$|[\s_\-\)\]])|(?:^|[\s_\-])bpm[\s_\-]?(\d{2,3})(?:$|[\s_\-])")
+            .expect("bpm regex")
+    });
+    let key_re = KEY_RE.get_or_init(|| {
+        Regex::new(r"(?:^|[\s_\-\(\[])([A-G][#b]?(?:maj|min|m)?)(?:$|[\s_\-\)\]])")
+            .expect("key regex")
+    });
+
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let full_lower = path.to_string_lossy().to_ascii_lowercase();
+
+    let bpm = bpm_re
+        .captures(&stem)
+        .and_then(|caps| caps.get(1).or_else(|| caps.get(2)))
+        .and_then(|m| m.as_str().parse::<f64>().ok())
+        .filter(|&v| (45.0..=240.0).contains(&v));
+
+    let musical_key = key_re.captures(&stem).and_then(|caps| {
+        let token = caps.get(1)?.as_str();
+        // Evita falso positivo com letras isoladas muito comuns sem contexto harmônico (ex.: "A" sozinho)
+        if token.len() == 1 && !stem.contains("bpm") && !stem.contains("BPM") {
+            return None;
+        }
+        Some(normalize_key(token))
+    });
+
+    let genre = detect_keyword(
+        &full_lower,
+        &[
+            ("soul", "Soul"),
+            ("funk", "Funk"),
+            ("mpb", "MPB"),
+            ("samba", "Samba"),
+            ("bossa", "Bossa Nova"),
+            ("jazz", "Jazz"),
+            ("hiphop", "Hip-Hop"),
+            ("hip-hop", "Hip-Hop"),
+            ("boom bap", "Hip-Hop"),
+            ("trap", "Trap"),
+            ("house", "House"),
+            ("techno", "Techno"),
+            ("lofi", "Lo-Fi"),
+            ("lo-fi", "Lo-Fi"),
+            ("rock", "Rock"),
+            ("pop", "Pop"),
+            ("reggae", "Reggae"),
+            ("rnb", "R&B"),
+            ("r&b", "R&B"),
+        ],
+    );
+
+    let subgenre = detect_keyword(
+        &full_lower,
+        &[
+            ("deep house", "Deep House"),
+            ("tech house", "Tech House"),
+            ("neo soul", "Neo-Soul"),
+            ("boombap", "Boom Bap"),
+            ("boom bap", "Boom Bap"),
+            ("acid", "Acid"),
+            ("afrobeat", "Afrobeat"),
+            ("disco", "Disco"),
+        ],
+    );
+
+    let instrument = detect_keyword(
+        &full_lower,
+        &[
+            ("kick", "Bateria"),
+            ("snare", "Bateria"),
+            ("hihat", "Bateria"),
+            ("hat", "Bateria"),
+            ("clap", "Bateria"),
+            ("drum", "Bateria"),
+            ("perc", "Percussao"),
+            ("bass", "Baixo"),
+            ("baixo", "Baixo"),
+            ("808", "Baixo"),
+            ("piano", "Piano"),
+            ("rhodes", "Piano"),
+            ("keys", "Piano"),
+            ("guitar", "Guitarra"),
+            ("gtr", "Guitarra"),
+            ("violao", "Guitarra"),
+            ("synth", "Synth"),
+            ("pad", "Synth"),
+            ("lead", "Synth"),
+            ("brass", "Metais"),
+            ("horn", "Metais"),
+            ("vocal", "Vocal"),
+            ("vox", "Vocal"),
+        ],
+    );
+
+    let sample_type = detect_keyword(
+        &full_lower,
+        &[
+            ("loop", "Loop"),
+            ("oneshot", "One-Shot"),
+            ("one-shot", "One-Shot"),
+            ("one_shot", "One-Shot"),
+            ("shot", "One-Shot"),
+            ("chord", "Acorde"),
+            ("prog", "Progressao"),
+            ("fill", "Fill"),
+            ("riser", "FX"),
+            ("fx", "FX"),
+            ("top", "Top Loop"),
+        ],
+    );
+
+    ExtractedMetadata {
+        bpm,
+        musical_key,
+        genre,
+        subgenre,
+        instrument,
+        sample_type,
+    }
+}
+
+fn detect_keyword(haystack: &str, map: &[(&str, &str)]) -> Option<String> {
+    for &(needle, label) in map {
+        if haystack.contains(needle) {
+            return Some(label.to_string());
+        }
+    }
+    None
+}
+
+fn normalize_key(raw: &str) -> String {
+    if let Some(root) = raw.strip_suffix("min") {
+        format!("{root}m")
+    } else if let Some(root) = raw.strip_suffix("maj") {
+        root.to_string()
+    } else {
+        raw.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn infers_bpm_key_genre_instrument_and_type_from_filename_and_folders() {
+        let p = Path::new(r"C:\Samples\Soul\Bass\TimGroove_118bpm_Fm_Bass_Loop.wav");
+        let meta = infer_metadata_from_path(p);
+        assert_eq!(meta.bpm, Some(118.0));
+        assert_eq!(meta.musical_key.as_deref(), Some("Fm"));
+        assert_eq!(meta.genre.as_deref(), Some("Soul"));
+        assert_eq!(meta.instrument.as_deref(), Some("Baixo"));
+        assert_eq!(meta.sample_type.as_deref(), Some("Loop"));
+    }
+}
