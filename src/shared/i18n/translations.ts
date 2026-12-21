@@ -78,6 +78,20 @@ export interface Messages {
   rename: string;
   remove: string;
   addSubgenre: string;
+  quickFilters: string;
+  filterType: string;
+  typeAll: string;
+  typeLoops: string;
+  typeOneShots: string;
+  bpmMin: string;
+  bpmMax: string;
+  keyFilter: string;
+  clearFilters: string;
+  jumpMidiFolderPlaceholder: string;
+  searchMidiPlaceholder: string;
+  searchSubfolders: string;
+  loadMore: string;
+  loading: string;
 }
 
 export const TRANSLATIONS: Record<LanguageCode, Messages> = {
@@ -145,6 +159,20 @@ export const TRANSLATIONS: Record<LanguageCode, Messages> = {
     rename: 'Renomear',
     remove: 'Remover',
     addSubgenre: 'Criar subpasta de gênero em',
+    quickFilters: 'Filtros rápidos',
+    filterType: 'Tipo',
+    typeAll: 'Todos',
+    typeLoops: 'Loops',
+    typeOneShots: 'One-shots',
+    bpmMin: 'mín',
+    bpmMax: 'máx',
+    keyFilter: 'Tom',
+    clearFilters: 'Limpar',
+    jumpMidiFolderPlaceholder: 'Ir para pasta MIDI (ex: B:\\Midi)...',
+    searchMidiPlaceholder: 'Filtrar arquivos MIDI...',
+    searchSubfolders: 'Buscar nas subpastas',
+    loadMore: 'Carregar mais',
+    loading: 'Carregando...',
   },
   en: {
     subtitle: 'Sample & MIDI Explorer',
@@ -210,6 +238,20 @@ export const TRANSLATIONS: Record<LanguageCode, Messages> = {
     rename: 'Rename',
     remove: 'Remove',
     addSubgenre: 'Add genre subfolder in',
+    quickFilters: 'Quick filters',
+    filterType: 'Type',
+    typeAll: 'All',
+    typeLoops: 'Loops',
+    typeOneShots: 'One-shots',
+    bpmMin: 'min',
+    bpmMax: 'max',
+    keyFilter: 'Key',
+    clearFilters: 'Clear',
+    jumpMidiFolderPlaceholder: 'Jump to MIDI folder (e.g. B:\\Midi)...',
+    searchMidiPlaceholder: 'Filter MIDI files...',
+    searchSubfolders: 'Search subfolders',
+    loadMore: 'Load more',
+    loading: 'Loading...',
   },
   es: {
     subtitle: 'Sample & MIDI Explorer',
@@ -275,6 +317,20 @@ export const TRANSLATIONS: Record<LanguageCode, Messages> = {
     rename: 'Renombrar',
     remove: 'Eliminar',
     addSubgenre: 'Crear subcarpeta de género en',
+    quickFilters: 'Filtros rápidos',
+    filterType: 'Tipo',
+    typeAll: 'Todos',
+    typeLoops: 'Loops',
+    typeOneShots: 'One-shots',
+    bpmMin: 'mín',
+    bpmMax: 'máx',
+    keyFilter: 'Tono',
+    clearFilters: 'Limpiar',
+    jumpMidiFolderPlaceholder: 'Ir a carpeta MIDI (ej: B:\\Midi)...',
+    searchMidiPlaceholder: 'Filtrar archivos MIDI...',
+    searchSubfolders: 'Buscar en subcarpetas',
+    loadMore: 'Cargar más',
+    loading: 'Cargando...',
   },
   fr: {
     subtitle: 'Sample & MIDI Explorer',
@@ -340,6 +396,20 @@ export const TRANSLATIONS: Record<LanguageCode, Messages> = {
     rename: 'Renommer',
     remove: 'Supprimer',
     addSubgenre: 'Ajouter un sous-dossier de genre dans',
+    quickFilters: 'Filtres rapides',
+    filterType: 'Type',
+    typeAll: 'Tous',
+    typeLoops: 'Boucles',
+    typeOneShots: 'One-shots',
+    bpmMin: 'min',
+    bpmMax: 'max',
+    keyFilter: 'Tonalité',
+    clearFilters: 'Effacer',
+    jumpMidiFolderPlaceholder: 'Aller au dossier MIDI (ex: B:\\Midi)...',
+    searchMidiPlaceholder: 'Filtrer les fichiers MIDI...',
+    searchSubfolders: 'Chercher dans sous-dossiers',
+    loadMore: 'Charger plus',
+    loading: 'Chargement...',
   },
   it: {
     subtitle: 'Sample & MIDI Explorer',
@@ -405,6 +475,20 @@ export const TRANSLATIONS: Record<LanguageCode, Messages> = {
     rename: 'Rinomina',
     remove: 'Elimina',
     addSubgenre: 'Aggiungi sottocartella di genere in',
+    quickFilters: 'Filtri rapidi',
+    filterType: 'Tipo',
+    typeAll: 'Tutti',
+    typeLoops: 'Loop',
+    typeOneShots: 'One-shot',
+    bpmMin: 'min',
+    bpmMax: 'max',
+    keyFilter: 'Tonalità',
+    clearFilters: 'Pulisci',
+    jumpMidiFolderPlaceholder: 'Vai alla cartella MIDI (es: B:\\Midi)...',
+    searchMidiPlaceholder: 'Filtra file MIDI...',
+    searchSubfolders: 'Cerca nelle sottocartelle',
+    loadMore: 'Carica altri',
+    loading: 'Caricamento...',
   },
   zh: {
     subtitle: 'Sample & MIDI Explorer',
@@ -470,6 +554,20 @@ export const TRANSLATIONS: Record<LanguageCode, Messages> = {
     rename: '重命名',
     remove: '删除',
     addSubgenre: '添加风格子目录于',
+    quickFilters: '快捷筛选',
+    filterType: '类型',
+    typeAll: '全部',
+    typeLoops: '循环',
+    typeOneShots: '单音',
+    bpmMin: '最小',
+    bpmMax: '最大',
+    keyFilter: '调性',
+    clearFilters: '清除',
+    jumpMidiFolderPlaceholder: '跳转 MIDI 文件夹 (如 B:\\Midi)...',
+    searchMidiPlaceholder: '筛选 MIDI 文件...',
+    searchSubfolders: '搜索子文件夹',
+    loadMore: '加载更多',
+    loading: '加载中...',
   },
 };
 

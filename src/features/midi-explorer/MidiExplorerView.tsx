@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  FolderPlus,
+  FolderSearch,
   GripVertical,
   Layers,
   Music2,
@@ -9,6 +11,7 @@ import {
   Play,
   Redo2,
   Save,
+  Search,
   Square,
   Trash2,
   Undo2,
@@ -47,6 +50,8 @@ const QUANTIZE_OPTIONS: { id: QuantizeGrid; label: string }[] = [
   { id: 'sixteenth_triplet', label: '1/16T' },
 ];
 
+const PAGE_SIZE = 200;
+
 export function MidiExplorerView() {
   const { t } = useI18n();
   const sidebarWidth = useSessionStore((s) => s.session.midi_sidebar_width);
@@ -55,8 +60,13 @@ export function MidiExplorerView() {
   const showToast = useSessionStore((s) => s.showToast);
 
   const [pinnedRoots, setPinnedRoots] = useState<string[]>([]);
+  const [quickPathInput, setQuickPathInput] = useState('');
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
+  const [loadingFolder, setLoadingFolder] = useState(false);
   const [groups, setGroups] = useState<MidiVersionGroup[]>([]);
+  const [midiSearch, setMidiSearch] = useState('');
+  const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
+  const [listWidth, setListWidth] = useState(280);
   const [expandedRoots, setExpandedRoots] = useState<Record<string, boolean>>({});
   const [snapshot, setSnapshot] = useState<MidiEditorSnapshot | null>(null);
   const [selectedNoteIds, setSelectedNoteIds] = useState<number[]>([]);
@@ -79,6 +89,39 @@ export function MidiExplorerView() {
     void refreshRoots();
   }, [refreshRoots]);
 
+  const handleSelectFolder = useCallback(
+    async (folderPath: string, recursive = false) => {
+      const cleaned = folderPath.trim().replace(/^"(.*)"$/, '$1');
+      if (!cleaned) return;
+      setSelectedFolder(cleaned);
+      setVisibleLimit(PAGE_SIZE);
+      setLoadingFolder(true);
+      try {
+        const loaded = await ipcClient.browseMidiFolder(cleaned, recursive);
+        setGroups(loaded);
+      } catch (err) {
+        showToast({ message: String(err), tone: 'error' });
+      } finally {
+        setLoadingFolder(false);
+      }
+    },
+    [showToast],
+  );
+
+  const handleQuickJumpPath = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const cleaned = quickPathInput.trim().replace(/^"(.*)"$/, '$1');
+    if (!cleaned) return;
+    setQuickPathInput('');
+    try {
+      await ipcClient.pinMidiRoot(cleaned);
+      await refreshRoots();
+    } catch {
+      // segue para navegar mesmo se nao fixar
+    }
+    await handleSelectFolder(cleaned, false);
+  };
+
   const handleSaveVersion = useCallback(async () => {
     try {
       const [savedPath, nextSnap] = await ipcClient.saveMidiVersion();
@@ -96,12 +139,58 @@ export function MidiExplorerView() {
     }
   }, [selectedFolder, showToast]);
 
-  // Atalhos Ctrl+Z / Ctrl+Y / Ctrl+S / Delete no MIDI Explorer
+  const handleOpenMidi = useCallback(
+    async (path: string) => {
+      try {
+        const snap = await ipcClient.openMidiFile(path);
+        setSnapshot(snap);
+        setSelectedNoteIds([]);
+      } catch (err) {
+        showToast({ message: String(err), tone: 'error' });
+      }
+    },
+    [showToast],
+  );
+
+  const filteredGroups = useMemo(() => {
+    const q = midiSearch.trim().toLowerCase();
+    if (!q) return groups;
+    return groups.filter(
+      (g) =>
+        g.root_name.toLowerCase().includes(q) ||
+        g.items.some((item) => item.file_name.toLowerCase().includes(q)),
+    );
+  }, [groups, midiSearch]);
+
+  const flatItems = useMemo(() => {
+    const q = midiSearch.trim().toLowerCase();
+    const all = groups.flatMap((g) => g.items);
+    if (!q) return all;
+    return all.filter((item) => item.file_name.toLowerCase().includes(q));
+  }, [groups, midiSearch]);
+
+  // Atalhos Ctrl+Z / Ctrl+Y / Ctrl+S / Delete e setas ↑/↓ na lista de MIDIs
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!snapshot) return;
       const tag = (event.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+
+      if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && flatItems.length > 0) {
+        event.preventDefault();
+        const curIdx = flatItems.findIndex((it) => it.path === snapshot?.document.source_path);
+        const delta = event.key === 'ArrowDown' ? 1 : -1;
+        const nextIdx =
+          curIdx < 0
+            ? 0
+            : Math.max(0, Math.min(flatItems.length - 1, curIdx + delta));
+        const target = flatItems[nextIdx];
+        if (target) {
+          void handleOpenMidi(target.path);
+        }
+        return;
+      }
+
+      if (!snapshot) return;
 
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
         event.preventDefault();
@@ -128,27 +217,7 @@ export function MidiExplorerView() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTrack, handleSaveVersion, selectedNoteIds, snapshot]);
-
-  const handleSelectFolder = async (folderPath: string, recursive = false) => {
-    setSelectedFolder(folderPath);
-    try {
-      const loaded = await ipcClient.browseMidiFolder(folderPath, recursive);
-      setGroups(loaded);
-    } catch (err) {
-      showToast({ message: String(err), tone: 'error' });
-    }
-  };
-
-  const handleOpenMidi = async (path: string) => {
-    try {
-      const snap = await ipcClient.openMidiFile(path);
-      setSnapshot(snap);
-      setSelectedNoteIds([]);
-    } catch (err) {
-      showToast({ message: String(err), tone: 'error' });
-    }
-  };
+  }, [activeTrack, flatItems, handleOpenMidi, handleSaveVersion, selectedNoteIds, snapshot]);
 
   const handleDragToDaw = async () => {
     try {
@@ -167,26 +236,23 @@ export function MidiExplorerView() {
     }
   };
 
-  const flatItems = groups.flatMap((g) => g.items);
-
   const sidebar = (
-    <section className="seroma-panel" aria-label="Navegação de raízes e biblioteca MIDI">
-      <Toolbar
-        title={t.midiLibrary}
-        right={
-          <IconButton
-            variant="midi"
-            active={groupVersions}
-            onClick={() => updateLayout({ midi_group_versions: !groupVersions })}
-            title="Agrupamento visual opcional das versões (não altera arquivos físicos)"
-            label={t.groupVersions}
-          >
-            <Layers size={13} />
-          </IconButton>
-        }
-      />
+    <section className="seroma-panel" aria-label="Navegação de raízes e pastas MIDI">
+      <Toolbar title={t.midiLibrary} />
 
       <div className="seroma-sidebar-body">
+        <form className="seroma-inline-form" onSubmit={handleQuickJumpPath}>
+          <input
+            className="seroma-input"
+            placeholder={t.jumpMidiFolderPlaceholder}
+            value={quickPathInput}
+            onChange={(e) => setQuickPathInput(e.target.value)}
+          />
+          <IconButton type="submit" title="Abrir e fixar pasta MIDI">
+            <FolderPlus size={14} />
+          </IconButton>
+        </form>
+
         <FileSystemTree
           pinnedRoots={pinnedRoots}
           selectedPath={selectedFolder}
@@ -199,80 +265,164 @@ export function MidiExplorerView() {
           }
           onRecursiveIndex={(path) => void handleSelectFolder(path, true)}
         />
+      </div>
+    </section>
+  );
 
-        <div className="seroma-section-label">
-          {t.midiFiles} ({flatItems.length})
-        </div>
+  const visibleGroups = filteredGroups.slice(0, visibleLimit);
+  const visibleFlat = flatItems.slice(0, visibleLimit);
+  const hasMoreItems = groupVersions
+    ? filteredGroups.length > visibleLimit
+    : flatItems.length > visibleLimit;
 
-        {groups.length === 0 ? (
-          <div className="seroma-tree-loading">
-            {t.midiSelectFolderHint}
+  const midiListPane = (
+    <section className="seroma-panel seroma-midi-list-pane" aria-label="Lista de arquivos MIDI">
+      <Toolbar
+        title={`${t.midiFiles} (${flatItems.length})`}
+        right={
+          <>
+            {selectedFolder ? (
+              <IconButton
+                variant="midi"
+                onClick={() => void handleSelectFolder(selectedFolder, true)}
+                title={t.searchSubfolders}
+              >
+                <FolderSearch size={13} />
+              </IconButton>
+            ) : null}
+            <IconButton
+              variant="midi"
+              active={groupVersions}
+              onClick={() => updateLayout({ midi_group_versions: !groupVersions })}
+              title="Agrupamento visual opcional das versões (não altera arquivos físicos)"
+              label={t.groupVersions}
+            >
+              <Layers size={13} />
+            </IconButton>
+          </>
+        }
+      />
+
+      <div className="seroma-midi-search-bar">
+        <Search size={12} />
+        <input
+          className="seroma-input"
+          placeholder={t.searchMidiPlaceholder}
+          value={midiSearch}
+          onChange={(e) => {
+            setMidiSearch(e.target.value);
+            setVisibleLimit(PAGE_SIZE);
+          }}
+        />
+      </div>
+
+      <div className="seroma-midi-list-scroll">
+        {loadingFolder ? (
+          <div className="seroma-tree-loading">{t.loading}</div>
+        ) : groups.length === 0 ? (
+          <div className="seroma-midi-empty-list">
+            <div className="seroma-tree-loading">
+              {selectedFolder ? t.noDirectSamplesTitle : t.midiSelectFolderHint}
+            </div>
+            {selectedFolder ? (
+              <IconButton
+                variant="midi"
+                onClick={() => void handleSelectFolder(selectedFolder, true)}
+                label={t.searchSubfolders}
+              >
+                <FolderSearch size={13} />
+              </IconButton>
+            ) : null}
           </div>
         ) : groupVersions ? (
-          groups.map((grp) => {
-            const expanded = !!expandedRoots[grp.primary_path];
-            return (
-              <div key={grp.primary_path} className="seroma-midi-group">
-                <button
-                  type="button"
-                  className="seroma-nav-item"
-                  data-active={snapshot?.document.source_path === grp.primary_path}
-                  onClick={() => {
-                    void handleOpenMidi(grp.primary_path);
-                    if (grp.total_versions > 1) {
-                      setExpandedRoots((prev) => ({
-                        ...prev,
-                        [grp.primary_path]: !expanded,
-                      }));
-                    }
-                  }}
-                >
-                  <Music2 size={13} />
-                  <span className="seroma-truncate">{grp.root_name}</span>
-                  {grp.total_versions > 1 ? (
-                    <Badge tone="midi" mono>
-                      {grp.total_versions}v
-                    </Badge>
+          <>
+            {visibleGroups.map((grp) => {
+              const expanded = !!expandedRoots[grp.primary_path];
+              return (
+                <div key={grp.primary_path} className="seroma-midi-group">
+                  <button
+                    type="button"
+                    className="seroma-nav-item"
+                    data-active={snapshot?.document.source_path === grp.primary_path}
+                    title={grp.primary_path}
+                    onClick={() => {
+                      void handleOpenMidi(grp.primary_path);
+                      if (grp.total_versions > 1) {
+                        setExpandedRoots((prev) => ({
+                          ...prev,
+                          [grp.primary_path]: !expanded,
+                        }));
+                      }
+                    }}
+                  >
+                    <Music2 size={13} />
+                    <span className="seroma-truncate">{grp.root_name}</span>
+                    {grp.total_versions > 1 ? (
+                      <Badge tone="midi" mono>
+                        {grp.total_versions}v
+                      </Badge>
+                    ) : null}
+                  </button>
+                  {expanded && grp.total_versions > 1 ? (
+                    <div className="seroma-midi-sublist">
+                      {grp.items.map((item) => (
+                        <button
+                          key={item.path}
+                          type="button"
+                          className="seroma-nav-item"
+                          data-active={snapshot?.document.source_path === item.path}
+                          onClick={() => void handleOpenMidi(item.path)}
+                        >
+                          <span className="seroma-truncate">{item.file_name}</span>
+                          <span className="mono seroma-muted">{item.version_label}</span>
+                        </button>
+                      ))}
+                    </div>
                   ) : null}
-                </button>
-                {expanded && grp.total_versions > 1 ? (
-                  <div className="seroma-midi-sublist">
-                    {grp.items.map((item) => (
-                      <button
-                        key={item.path}
-                        type="button"
-                        className="seroma-nav-item"
-                        data-active={snapshot?.document.source_path === item.path}
-                        onClick={() => void handleOpenMidi(item.path)}
-                      >
-                        <span className="seroma-truncate">{item.file_name}</span>
-                        <span className="mono seroma-muted">{item.version_label}</span>
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-            );
-          })
+                </div>
+              );
+            })}
+            {hasMoreItems ? (
+              <button
+                type="button"
+                className="seroma-load-more-btn"
+                onClick={() => setVisibleLimit((n) => n + PAGE_SIZE)}
+              >
+                {t.loadMore} (+{Math.min(PAGE_SIZE, filteredGroups.length - visibleLimit)})
+              </button>
+            ) : null}
+          </>
         ) : (
-          flatItems.map((item) => (
-            <button
-              key={item.path}
-              type="button"
-              className="seroma-nav-item"
-              data-active={snapshot?.document.source_path === item.path}
-              onClick={() => void handleOpenMidi(item.path)}
-            >
-              <Music2 size={13} />
-              <span className="seroma-truncate">{item.file_name}</span>
-            </button>
-          ))
+          <>
+            {visibleFlat.map((item) => (
+              <button
+                key={item.path}
+                type="button"
+                className="seroma-nav-item"
+                data-active={snapshot?.document.source_path === item.path}
+                title={item.path}
+                onClick={() => void handleOpenMidi(item.path)}
+              >
+                <Music2 size={13} />
+                <span className="seroma-truncate">{item.file_name}</span>
+              </button>
+            ))}
+            {hasMoreItems ? (
+              <button
+                type="button"
+                className="seroma-load-more-btn"
+                onClick={() => setVisibleLimit((n) => n + PAGE_SIZE)}
+              >
+                {t.loadMore} (+{Math.min(PAGE_SIZE, flatItems.length - visibleLimit)})
+              </button>
+            ) : null}
+          </>
         )}
       </div>
     </section>
   );
 
-  const workspace = (
+  const pianoWorkspace = (
     <section className="seroma-panel seroma-panel-surface" aria-label="Piano Roll e pistas MIDI">
       <Toolbar
         left={
@@ -517,15 +667,27 @@ export function MidiExplorerView() {
     </section>
   );
 
+  const rightWorkspace = (
+    <ResizableSplitPane
+      direction="horizontal"
+      size={listWidth}
+      minSize={200}
+      maxSize={460}
+      onSizeChange={setListWidth}
+      first={midiListPane}
+      second={pianoWorkspace}
+    />
+  );
+
   return (
     <ResizableSplitPane
       direction="horizontal"
       size={sidebarWidth}
       minSize={180}
-      maxSize={520}
+      maxSize={460}
       onSizeChange={(midi_sidebar_width) => updateLayout({ midi_sidebar_width })}
       first={sidebar}
-      second={workspace}
+      second={rightWorkspace}
     />
   );
 }

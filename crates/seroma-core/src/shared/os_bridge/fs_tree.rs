@@ -196,7 +196,7 @@ fn has_subdirectories(dir: &Path) -> bool {
     let Ok(rd) = fs::read_dir(dir) else {
         return false;
     };
-    for entry in rd.flatten().take(64) {
+    for entry in rd.flatten().take(512) {
         if let Ok(ft) = entry.file_type() {
             if ft.is_dir() {
                 let name = entry.file_name().to_string_lossy().to_string();

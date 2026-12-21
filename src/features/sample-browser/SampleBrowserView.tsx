@@ -55,6 +55,13 @@ const QUICK_GENRE_SUGGESTIONS = [
   'Rock',
 ];
 
+const KEY_GRID_OPTIONS = [
+  'C', 'C#', 'D', 'D#', 'E', 'F',
+  'F#', 'G', 'G#', 'A', 'A#', 'B',
+  'Cm', 'C#m', 'Dm', 'D#m', 'Em', 'Fm',
+  'F#m', 'Gm', 'G#m', 'Am', 'A#m', 'Bm',
+];
+
 function formatDuration(ms: number): string {
   if (!ms || ms <= 0) return '0:00';
   const totalSec = Math.round(ms / 1000);
@@ -108,6 +115,12 @@ export function SampleBrowserView() {
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [genreFilter, setGenreFilter] = useState('');
   const [instrumentFilter, setInstrumentFilter] = useState('');
+  const [sampleTypeFilter, setSampleTypeFilter] = useState<'' | 'Loop' | 'One-Shot'>('');
+  const [bpmMin, setBpmMin] = useState('');
+  const [bpmMax, setBpmMax] = useState('');
+  const [keyFilter, setKeyFilter] = useState('');
+  const [quickFiltersOpen, setQuickFiltersOpen] = useState(true);
+  const [favoritesSectionOpen, setFavoritesSectionOpen] = useState(true);
 
   const [sortField, setSortField] = useState<SortField>('name');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
@@ -215,6 +228,8 @@ export function SampleBrowserView() {
 
   const refreshLibrary = useCallback(async () => {
     try {
+      const parsedMin = bpmMin.trim() ? Number(bpmMin) : null;
+      const parsedMax = bpmMax.trim() ? Number(bpmMax) : null;
       const [roots, cats, items] = await Promise.all([
         ipcClient.listSampleRoots(),
         ipcClient.listVirtualCategories(),
@@ -225,6 +240,10 @@ export function SampleBrowserView() {
           favorites_only: favoritesOnly,
           genre: genreFilter || null,
           instrument: instrumentFilter || null,
+          sample_type: sampleTypeFilter || null,
+          musical_key: keyFilter || null,
+          bpm_min: parsedMin !== null && !Number.isNaN(parsedMin) ? parsedMin : null,
+          bpm_max: parsedMax !== null && !Number.isNaN(parsedMax) ? parsedMax : null,
           limit: 500,
         }),
       ]);
@@ -242,7 +261,18 @@ export function SampleBrowserView() {
     } catch {
       // Ambiente web-preview retorna lista vazia silenciosamente
     }
-  }, [favoritesOnly, genreFilter, instrumentFilter, search, selectedCategoryId, selectedFolder]);
+  }, [
+    bpmMax,
+    bpmMin,
+    favoritesOnly,
+    genreFilter,
+    instrumentFilter,
+    keyFilter,
+    sampleTypeFilter,
+    search,
+    selectedCategoryId,
+    selectedFolder,
+  ]);
 
   useEffect(() => {
     void refreshLibrary();
@@ -865,81 +895,214 @@ export function SampleBrowserView() {
           onPasteIntoFolder={(dest) => void handlePasteIntoFolder(dest)}
         />
 
-        {/* 2. FAVORITOS & ELEMENTOS COM SUBPASTAS DE GÊNERO EMBAIXO (SEM CÓPIA FÍSICA) */}
-        <div className="seroma-section-label">{t.favoritesAndFolders}</div>
-        <button
-          type="button"
-          className="seroma-nav-item"
-          data-active={favoritesOnly}
-          onClick={() => setFavoritesOnly((v) => !v)}
-        >
-          <Heart size={13} fill={favoritesOnly ? 'currentColor' : 'none'} />
-          <span>{t.favorites}</span>
-        </button>
-
-        {renderCategoryTree(null, 0)}
-
-        {newCategoryParentId !== null ? (
-          <div className="seroma-quick-genres">
-            <div className="seroma-quick-genres-head">
-              <span>
-                {t.quickGenresHint} →{' '}
-                <strong>
-                  {categories.find((c) => c.id === newCategoryParentId)?.name ?? ''}
-                </strong>
-              </span>
+        {/* 2. FILTROS RÁPIDOS (TIPO · BPM MÍN–MÁX · GRADE DE 24 TONS) */}
+        <div className="seroma-collapsible-section">
+          <div className="seroma-collapsible-head">
+            <button
+              type="button"
+              className="seroma-collapsible-toggle"
+              onClick={() => setQuickFiltersOpen((v) => !v)}
+              aria-expanded={quickFiltersOpen}
+            >
+              {quickFiltersOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+              <span>{t.quickFilters}</span>
+              {(sampleTypeFilter || bpmMin || bpmMax || keyFilter) ? (
+                <Badge tone="accent" mono>
+                  {[sampleTypeFilter, bpmMin || bpmMax, keyFilter].filter(Boolean).length}
+                </Badge>
+              ) : null}
+            </button>
+            {(sampleTypeFilter || bpmMin || bpmMax || keyFilter) ? (
               <button
                 type="button"
-                className="seroma-tree-action-btn"
-                title={t.cancel}
-                onClick={() => setNewCategoryParentId(null)}
+                className="seroma-text-link"
+                onClick={() => {
+                  setSampleTypeFilter('');
+                  setBpmMin('');
+                  setBpmMax('');
+                  setKeyFilter('');
+                }}
               >
-                <X size={11} />
+                {t.clearFilters}
               </button>
-            </div>
-            <div className="seroma-chip-row">
-              {QUICK_GENRE_SUGGESTIONS.map((g) => (
-                <button
-                  key={g}
-                  type="button"
-                  className="seroma-chip-btn"
-                  onClick={() => void handleQuickAddSubgenre(newCategoryParentId, g)}
-                >
-                  + {g}
-                </button>
-              ))}
-            </div>
+            ) : null}
           </div>
-        ) : null}
 
-        <form className="seroma-inline-form" onSubmit={handleCreateCategory}>
-          <input
-            ref={newCategoryInputRef}
-            className="seroma-input"
-            placeholder={
-              newCategoryParentId
-                ? `${t.newGenreSubfolderIn} ${categories.find((c) => c.id === newCategoryParentId)?.name ?? ''}...`
-                : newCategoryAsGenre
-                  ? `${t.genre}...`
-                  : t.newVirtualFolder
-            }
-            value={newCategoryName}
-            onChange={(e) => setNewCategoryName(e.target.value)}
-          />
-          <IconButton
-            active={newCategoryAsGenre}
-            title="Criar gênero completo com subpastas"
-            onClick={() => {
-              setNewCategoryParentId(null);
-              setNewCategoryAsGenre((v) => !v);
-            }}
-          >
-            <Music size={13} />
-          </IconButton>
-          <IconButton type="submit" title="Criar">
-            <FolderPlus size={14} />
-          </IconButton>
-        </form>
+          {quickFiltersOpen ? (
+            <div className="seroma-filter-box">
+              <div className="seroma-filter-group">
+                <span className="seroma-filter-label">{t.filterType}</span>
+                <div className="seroma-segmented" role="group" aria-label={t.filterType}>
+                  <button
+                    type="button"
+                    className="seroma-seg-btn"
+                    data-active={sampleTypeFilter === ''}
+                    onClick={() => setSampleTypeFilter('')}
+                  >
+                    {t.typeAll}
+                  </button>
+                  <button
+                    type="button"
+                    className="seroma-seg-btn"
+                    data-active={sampleTypeFilter === 'Loop'}
+                    onClick={() => setSampleTypeFilter('Loop')}
+                  >
+                    {t.typeLoops}
+                  </button>
+                  <button
+                    type="button"
+                    className="seroma-seg-btn"
+                    data-active={sampleTypeFilter === 'One-Shot'}
+                    onClick={() => setSampleTypeFilter('One-Shot')}
+                  >
+                    {t.typeOneShots}
+                  </button>
+                </div>
+              </div>
+
+              <div className="seroma-filter-group">
+                <span className="seroma-filter-label">{t.colBpm}</span>
+                <div className="seroma-bpm-range">
+                  <input
+                    type="number"
+                    min={40}
+                    max={240}
+                    className="seroma-input mono"
+                    placeholder={t.bpmMin}
+                    aria-label={`BPM ${t.bpmMin}`}
+                    value={bpmMin}
+                    onChange={(e) => setBpmMin(e.target.value)}
+                  />
+                  <span className="seroma-muted">–</span>
+                  <input
+                    type="number"
+                    min={40}
+                    max={240}
+                    className="seroma-input mono"
+                    placeholder={t.bpmMax}
+                    aria-label={`BPM ${t.bpmMax}`}
+                    value={bpmMax}
+                    onChange={(e) => setBpmMax(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="seroma-filter-group">
+                <span className="seroma-filter-label">{t.keyFilter}</span>
+                <div className="seroma-key-grid" role="group" aria-label={t.keyFilter}>
+                  {KEY_GRID_OPTIONS.map((k) => {
+                    const active = keyFilter === k;
+                    return (
+                      <button
+                        key={k}
+                        type="button"
+                        className="seroma-key-btn mono"
+                        data-active={active}
+                        aria-pressed={active}
+                        onClick={() => setKeyFilter(active ? '' : k)}
+                      >
+                        {k}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          ) : null}
+        </div>
+
+        {/* 3. FAVORITOS & ELEMENTOS COM BOTÃO DE EXPANSÃO (SEM CÓPIA FÍSICA) */}
+        <div className="seroma-collapsible-section">
+          <div className="seroma-collapsible-head">
+            <button
+              type="button"
+              className="seroma-collapsible-toggle"
+              onClick={() => setFavoritesSectionOpen((v) => !v)}
+              aria-expanded={favoritesSectionOpen}
+            >
+              {favoritesSectionOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+              <span>{t.favoritesAndFolders}</span>
+            </button>
+          </div>
+
+          {favoritesSectionOpen ? (
+            <>
+              <button
+                type="button"
+                className="seroma-nav-item"
+                data-active={favoritesOnly}
+                onClick={() => setFavoritesOnly((v) => !v)}
+              >
+                <Heart size={13} fill={favoritesOnly ? 'currentColor' : 'none'} />
+                <span>{t.favorites}</span>
+              </button>
+
+              {renderCategoryTree(null, 0)}
+
+              {newCategoryParentId !== null ? (
+                <div className="seroma-quick-genres">
+                  <div className="seroma-quick-genres-head">
+                    <span>
+                      {t.quickGenresHint} →{' '}
+                      <strong>
+                        {categories.find((c) => c.id === newCategoryParentId)?.name ?? ''}
+                      </strong>
+                    </span>
+                    <button
+                      type="button"
+                      className="seroma-tree-action-btn"
+                      title={t.cancel}
+                      onClick={() => setNewCategoryParentId(null)}
+                    >
+                      <X size={11} />
+                    </button>
+                  </div>
+                  <div className="seroma-chip-row">
+                    {QUICK_GENRE_SUGGESTIONS.map((g) => (
+                      <button
+                        key={g}
+                        type="button"
+                        className="seroma-chip-btn"
+                        onClick={() => void handleQuickAddSubgenre(newCategoryParentId, g)}
+                      >
+                        + {g}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              <form className="seroma-inline-form" onSubmit={handleCreateCategory}>
+                <input
+                  ref={newCategoryInputRef}
+                  className="seroma-input"
+                  placeholder={
+                    newCategoryParentId
+                      ? `${t.newGenreSubfolderIn} ${categories.find((c) => c.id === newCategoryParentId)?.name ?? ''}...`
+                      : newCategoryAsGenre
+                        ? `${t.genre}...`
+                        : t.newVirtualFolder
+                  }
+                  value={newCategoryName}
+                  onChange={(e) => setNewCategoryName(e.target.value)}
+                />
+                <IconButton
+                  active={newCategoryAsGenre}
+                  title="Criar gênero completo com subpastas"
+                  onClick={() => {
+                    setNewCategoryParentId(null);
+                    setNewCategoryAsGenre((v) => !v);
+                  }}
+                >
+                  <Music size={13} />
+                </IconButton>
+                <IconButton type="submit" title="Criar">
+                  <FolderPlus size={14} />
+                </IconButton>
+              </form>
+            </>
+          ) : null}
+        </div>
       </div>
     </section>
   );

@@ -122,14 +122,39 @@ pub fn query_samples(storage: &Storage, filter: &SampleQueryFilter) -> AppResult
     }
 
     if let Some(stype) = filter.sample_type.as_deref().filter(|s| !s.is_empty()) {
-        conditions
-            .push("LOWER(COALESCE(s.sample_type_override, s.sample_type, '')) = LOWER(?)".into());
-        values.push(Value::Text(stype.to_string()));
+        let lower_t = stype.to_ascii_lowercase();
+        if lower_t == "loop" || lower_t == "loops" {
+            conditions.push(
+                "(LOWER(COALESCE(s.sample_type_override, s.sample_type, '')) IN ('loop', 'top loop') \
+                 OR (COALESCE(s.sample_type_override, s.sample_type, '') = '' \
+                     AND (s.duration_ms >= 3500 OR COALESCE(s.bpm_override, s.bpm) IS NOT NULL)))"
+                    .into(),
+            );
+        } else if lower_t == "one-shot" || lower_t == "oneshot" || lower_t == "one-shots" {
+            conditions.push(
+                "(LOWER(COALESCE(s.sample_type_override, s.sample_type, '')) IN ('one-shot', 'oneshot') \
+                 OR (COALESCE(s.sample_type_override, s.sample_type, '') = '' \
+                     AND s.duration_ms > 0 AND s.duration_ms < 3500 \
+                     AND COALESCE(s.bpm_override, s.bpm) IS NULL))"
+                    .into(),
+            );
+        } else {
+            conditions.push(
+                "LOWER(COALESCE(s.sample_type_override, s.sample_type, '')) = LOWER(?)".into(),
+            );
+            values.push(Value::Text(stype.to_string()));
+        }
     }
 
     if let Some(key) = filter.musical_key.as_deref().filter(|s| !s.is_empty()) {
-        conditions.push("LOWER(COALESCE(s.key_override, s.musical_key, '')) = LOWER(?)".into());
-        values.push(Value::Text(key.to_string()));
+        let variants = key_match_variants(key);
+        let placeholders = vec!["?"; variants.len()].join(", ");
+        conditions.push(format!(
+            "REPLACE(LOWER(COALESCE(s.key_override, s.musical_key, '')), ' ', '') IN ({placeholders})"
+        ));
+        for v in variants {
+            values.push(Value::Text(v));
+        }
     }
 
     if let Some(min_bpm) = filter.bpm_min {
@@ -515,6 +540,56 @@ pub fn update_metadata_overrides_batch(
     Ok(updated)
 }
 
+fn key_match_variants(raw: &str) -> Vec<String> {
+    let cleaned = raw.trim().replace(' ', "").to_ascii_lowercase();
+    let (root, is_minor) = if let Some(r) = cleaned.strip_suffix("min") {
+        (r.to_string(), true)
+    } else if let Some(r) = cleaned.strip_suffix("minor") {
+        (r.to_string(), true)
+    } else if let Some(r) = cleaned.strip_suffix('m') {
+        (r.to_string(), true)
+    } else if let Some(r) = cleaned.strip_suffix("maj") {
+        (r.to_string(), false)
+    } else if let Some(r) = cleaned.strip_suffix("major") {
+        (r.to_string(), false)
+    } else {
+        (cleaned.clone(), false)
+    };
+
+    let enharmonic = match root.as_str() {
+        "c#" => Some("db"),
+        "db" => Some("c#"),
+        "d#" => Some("eb"),
+        "eb" => Some("d#"),
+        "f#" => Some("gb"),
+        "gb" => Some("f#"),
+        "g#" => Some("ab"),
+        "ab" => Some("g#"),
+        "a#" => Some("bb"),
+        "bb" => Some("a#"),
+        _ => None,
+    };
+
+    let mut out = Vec::new();
+    let mut push_root = |r: &str| {
+        if is_minor {
+            out.push(format!("{r}m"));
+            out.push(format!("{r}min"));
+            out.push(format!("{r}minor"));
+        } else {
+            out.push(r.to_string());
+            out.push(format!("{r}maj"));
+            out.push(format!("{r}major"));
+        }
+    };
+
+    push_root(&root);
+    if let Some(alt) = enharmonic {
+        push_root(alt);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -763,5 +838,43 @@ mod tests {
         .expect("kick funk query");
         assert_eq!(only_funk_kicks.len(), 1);
         assert_eq!(only_funk_kicks[0].file_name, "Funk_Kick_118.wav");
+
+        // Filtro por tipo (Loop vs One-Shot), faixa de BPM e grade de tonalidades (com enarmonicos)
+        std::fs::write(
+            lib.join("Pad_Retro_104_Dbm_Loop.wav"),
+            encode_wav_pcm16(&vec![0.2; 44_100 * 4], 44_100, 1),
+        )
+        .expect("loop pad");
+        std::fs::write(
+            lib.join("Hit_Short_C.wav"),
+            encode_wav_pcm16(&vec![0.5; 4410], 44_100, 1),
+        )
+        .expect("short hit");
+        scan_sample_folder(&storage, &lib).expect("rescan 2");
+
+        let csharp_minor = query_samples(
+            &storage,
+            &SampleQueryFilter {
+                musical_key: Some("C#m".into()),
+                bpm_min: Some(100.0),
+                bpm_max: Some(110.0),
+                sample_type: Some("Loop".into()),
+                ..Default::default()
+            },
+        )
+        .expect("c#m loop");
+        assert_eq!(csharp_minor.len(), 1);
+        assert_eq!(csharp_minor[0].file_name, "Pad_Retro_104_Dbm_Loop.wav");
+
+        let one_shots = query_samples(
+            &storage,
+            &SampleQueryFilter {
+                sample_type: Some("One-Shot".into()),
+                musical_key: Some("C".into()),
+                ..Default::default()
+            },
+        )
+        .expect("one shots C");
+        assert!(one_shots.iter().any(|s| s.file_name == "Hit_Short_C.wav"));
     }
 }
