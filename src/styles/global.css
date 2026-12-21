@@ -1317,3 +1317,47 @@ select:focus-visible,
   color: var(--text-muted);
   padding-left: 6px;
 }
+
+.seroma-search-submit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--accent-primary);
+  background: var(--accent-primary-soft);
+  color: var(--accent-primary);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.seroma-search-submit-btn:hover:not(:disabled) {
+  background: var(--accent-primary);
+  color: var(--bg-app);
+}
+
+.seroma-search-submit-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.seroma-search-submit-midi {
+  border-color: var(--accent-midi);
+  background: var(--accent-midi-soft);
+  color: var(--accent-midi);
+}
+
+.seroma-search-submit-midi:hover:not(:disabled) {
+  background: var(--accent-midi);
+  color: var(--bg-app);
+}
+
+.seroma-search-submit-full {
+  width: 100%;
+  margin-top: 2px;
+}

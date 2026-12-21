@@ -92,6 +92,7 @@ export interface Messages {
   searchSubfolders: string;
   loadMore: string;
   loading: string;
+  searchBtn: string;
 }
 
 export const TRANSLATIONS: Record<LanguageCode, Messages> = {
@@ -173,6 +174,7 @@ export const TRANSLATIONS: Record<LanguageCode, Messages> = {
     searchSubfolders: 'Buscar nas subpastas',
     loadMore: 'Carregar mais',
     loading: 'Carregando...',
+    searchBtn: 'Buscar',
   },
   en: {
     subtitle: 'Sample & MIDI Explorer',
@@ -252,6 +254,7 @@ export const TRANSLATIONS: Record<LanguageCode, Messages> = {
     searchSubfolders: 'Search subfolders',
     loadMore: 'Load more',
     loading: 'Loading...',
+    searchBtn: 'Search',
   },
   es: {
     subtitle: 'Sample & MIDI Explorer',
@@ -331,6 +334,7 @@ export const TRANSLATIONS: Record<LanguageCode, Messages> = {
     searchSubfolders: 'Buscar en subcarpetas',
     loadMore: 'Cargar más',
     loading: 'Cargando...',
+    searchBtn: 'Buscar',
   },
   fr: {
     subtitle: 'Sample & MIDI Explorer',
@@ -410,6 +414,7 @@ export const TRANSLATIONS: Record<LanguageCode, Messages> = {
     searchSubfolders: 'Chercher dans sous-dossiers',
     loadMore: 'Charger plus',
     loading: 'Chargement...',
+    searchBtn: 'Rechercher',
   },
   it: {
     subtitle: 'Sample & MIDI Explorer',
@@ -489,6 +494,7 @@ export const TRANSLATIONS: Record<LanguageCode, Messages> = {
     searchSubfolders: 'Cerca nelle sottocartelle',
     loadMore: 'Carica altri',
     loading: 'Caricamento...',
+    searchBtn: 'Cerca',
   },
   zh: {
     subtitle: 'Sample & MIDI Explorer',
@@ -568,6 +574,7 @@ export const TRANSLATIONS: Record<LanguageCode, Messages> = {
     searchSubfolders: '搜索子文件夹',
     loadMore: '加载更多',
     loading: '加载中...',
+    searchBtn: '搜索',
   },
 };
 

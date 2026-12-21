@@ -222,6 +222,8 @@ pub fn index_midi_folder(
                     mtime_secs = excluded.mtime_secs,
                     indexed_at = excluded.indexed_at
                 WHERE midi_files.mtime_secs != excluded.mtime_secs
+                   OR midi_files.bpm IS NOT excluded.bpm
+                   OR midi_files.musical_key IS NOT excluded.musical_key
                 ",
             )?;
             for row in rows.drain(..) {

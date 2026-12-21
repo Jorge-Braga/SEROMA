@@ -929,7 +929,13 @@ export function SampleBrowserView() {
           </div>
 
           {quickFiltersOpen ? (
-            <div className="seroma-filter-box">
+            <form
+              className="seroma-filter-box"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void refreshLibrary();
+              }}
+            >
               <div className="seroma-filter-group">
                 <span className="seroma-filter-label">{t.filterType}</span>
                 <div className="seroma-segmented" role="group" aria-label={t.filterType}>
@@ -1007,7 +1013,16 @@ export function SampleBrowserView() {
                   })}
                 </div>
               </div>
-            </div>
+
+              <button
+                type="submit"
+                className="seroma-search-submit-btn seroma-search-submit-full"
+                disabled={indexingFolder}
+              >
+                <Search size={12} />
+                <span>{indexingFolder ? t.indexing : t.searchBtn}</span>
+              </button>
+            </form>
           ) : null}
         </div>
 

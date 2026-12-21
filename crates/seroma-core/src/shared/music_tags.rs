@@ -10,6 +10,7 @@ pub fn infer_bpm_and_key_from_path(path: &Path) -> (Option<f64>, Option<String>)
     static BPM_TOKEN_RE: OnceLock<Regex> = OnceLock::new();
     static KEY_EXPLICIT_RE: OnceLock<Regex> = OnceLock::new();
     static KEY_SPACED_RE: OnceLock<Regex> = OnceLock::new();
+    static KEY_LEAD_DASH_RE: OnceLock<Regex> = OnceLock::new();
     static KEY_TAIL_MAJOR_RE: OnceLock<Regex> = OnceLock::new();
 
     let bpm_explicit_re = BPM_EXPLICIT_RE.get_or_init(|| {
@@ -29,6 +30,10 @@ pub fn infer_bpm_and_key_from_path(path: &Path) -> (Option<f64>, Option<String>)
         Regex::new(r"(?i)(?:^|[\s_\-\(\[])([A-G][#b]?)\s+(maj|major|min|minor)(?:$|[\s_\-\)\]])")
             .expect("key spaced regex")
     });
+    // Ex.: "A - bIII V7 I.mid" em pastas "...\Major\" ou "...\Minor\"
+    let key_lead_dash_re = KEY_LEAD_DASH_RE.get_or_init(|| {
+        Regex::new(r"^([A-G][#b]?)\s*[-–]\s*").expect("key lead dash regex")
+    });
     let key_tail_major_re = KEY_TAIL_MAJOR_RE.get_or_init(|| {
         Regex::new(r"[\s_\-\(\[]([A-G][#b]?)[)\]]?$").expect("key tail regex")
     });
@@ -42,6 +47,11 @@ pub fn infer_bpm_and_key_from_path(path: &Path) -> (Option<f64>, Option<String>)
         .and_then(|p| p.file_name())
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default();
+    let parent_lower = parent_name.to_ascii_lowercase();
+    let parent_is_minor = parent_lower == "minor"
+        || parent_lower.ends_with(" minor")
+        || parent_lower.ends_with("_minor")
+        || parent_lower == "min";
 
     let extract_bpm = |text: &str| -> Option<f64> {
         bpm_explicit_re
@@ -81,10 +91,28 @@ pub fn infer_bpm_and_key_from_path(path: &Path) -> (Option<f64>, Option<String>)
                 })
             })
             .or_else(|| {
+                key_lead_dash_re.captures(text).and_then(|caps| {
+                    let note = caps.get(1)?.as_str();
+                    let combined = if parent_is_minor {
+                        format!("{note}m")
+                    } else {
+                        note.to_string()
+                    };
+                    Some(normalize_key_label(&combined))
+                })
+            })
+            .or_else(|| {
                 key_tail_major_re
                     .captures(text)
                     .and_then(|caps| caps.get(1))
-                    .map(|m| normalize_key_label(m.as_str()))
+                    .map(|m| {
+                        let note = m.as_str();
+                        if parent_is_minor {
+                            normalize_key_label(&format!("{note}m"))
+                        } else {
+                            normalize_key_label(note)
+                        }
+                    })
             })
     };
 
@@ -102,6 +130,18 @@ pub fn infer_bpm_and_key_from_path(path: &Path) -> (Option<f64>, Option<String>)
             .captures(&parent_name)
             .and_then(|caps| caps.get(1))
             .map(|m| normalize_key_label(m.as_str()))
+            .or_else(|| {
+                key_spaced_re.captures(&parent_name).and_then(|caps| {
+                    let note = caps.get(1)?.as_str();
+                    let qual = caps.get(2)?.as_str().to_ascii_lowercase();
+                    let combined = if qual.starts_with("min") {
+                        format!("{note}m")
+                    } else {
+                        note.to_string()
+                    };
+                    Some(normalize_key_label(&combined))
+                })
+            })
     });
 
     (bpm, musical_key)
@@ -217,5 +257,27 @@ mod tests {
             infer_bpm_and_key_from_path(Path::new(r"B:\Midi\Drums\Groove [96 bpm] G min.mid"));
         assert_eq!(b3, Some(96.0));
         assert_eq!(k3.as_deref(), Some("Gm"));
+
+        // Padroes reais encontrados em B:\Midi (Cymatics, free-midi-progressions, Diginoiz)
+        let (_, k4) = infer_bpm_and_key_from_path(Path::new(
+            r"B:\Midi\Cymatics - Essential MIDI Collection\Vol 1\Cymatics - Essential MIDI 14 - D# Min.mid",
+        ));
+        assert_eq!(k4.as_deref(), Some("D#m"));
+
+        let (_, k5) = infer_bpm_and_key_from_path(Path::new(
+            r"B:\Midi\free-midi-progressions-20230106\Major\A - bIII V7 I.mid",
+        ));
+        assert_eq!(k5.as_deref(), Some("A"));
+
+        let (_, k6) = infer_bpm_and_key_from_path(Path::new(
+            r"B:\Midi\free-midi-progressions-20230106\Minor\F# - i iv v.mid",
+        ));
+        assert_eq!(k6.as_deref(), Some("F#m"));
+
+        let (b7, k7) = infer_bpm_and_key_from_path(Path::new(
+            r"B:\Midi\Diginoiz - Pop Midi Chords\MIDI_Files\10_chl_130_D.mid",
+        ));
+        assert_eq!(b7, Some(130.0));
+        assert_eq!(k7.as_deref(), Some("D"));
     }
 }

@@ -243,6 +243,42 @@ export function MidiExplorerView() {
     [queryMidiDb, refreshRoots, showToast],
   );
 
+  // Botao Buscar sempre ativo: funciona com Nome, BPM e/ou Tom isolados ou combinados.
+  // Se a pasta selecionada ainda nao foi indexada no SQLite, indexa suas subpastas automaticamente 1x.
+  const handleRunMidiSearch = useCallback(
+    async (event?: React.FormEvent) => {
+      event?.preventDefault();
+      if (selectedFolder) {
+        const folderCheck = await ipcClient
+          .queryMidiLibrary({
+            folder_prefix: selectedFolder,
+            limit: 1,
+            offset: 0,
+          })
+          .catch(() => null);
+        if (folderCheck && folderCheck.total_matched === 0) {
+          setIndexingFolder(true);
+          try {
+            const report = await ipcClient.indexMidiFolder(selectedFolder, true);
+            await refreshRoots();
+            if (report.total_found > 0) {
+              showToast({
+                message: `Pasta indexada no SQLite (${report.total_found.toLocaleString()} MIDIs). Aplicando sua busca...`,
+                tone: 'ok',
+              });
+            }
+          } catch (err) {
+            showToast({ message: String(err), tone: 'error' });
+          } finally {
+            setIndexingFolder(false);
+          }
+        }
+      }
+      await queryMidiDb(0, false);
+    },
+    [queryMidiDb, refreshRoots, selectedFolder, showToast],
+  );
+
   const handleQuickJumpPath = async (event: React.FormEvent) => {
     event.preventDefault();
     const cleaned = quickPathInput.trim().replace(/^"(.*)"$/, '$1');
@@ -580,7 +616,7 @@ export function MidiExplorerView() {
         }
       />
 
-      <div className="seroma-midi-search-bar">
+      <form className="seroma-midi-search-bar" onSubmit={(e) => void handleRunMidiSearch(e)}>
         <Search size={12} />
         <input
           className="seroma-input"
@@ -588,7 +624,15 @@ export function MidiExplorerView() {
           value={midiSearch}
           onChange={(e) => setMidiSearch(e.target.value)}
         />
-      </div>
+        <button
+          type="submit"
+          className="seroma-search-submit-btn seroma-search-submit-midi"
+          disabled={indexingFolder}
+          title={`${t.searchBtn} (${t.colSample} / ${t.colBpm} / ${t.keyFilter})`}
+        >
+          {t.searchBtn}
+        </button>
+      </form>
 
       {/* Filtros rapidos de BPM e 24 Tons consultando direto no SQLite */}
       <div className="seroma-midi-filters-wrap">
@@ -625,7 +669,7 @@ export function MidiExplorerView() {
         </div>
 
         {midiFiltersOpen ? (
-          <div className="seroma-filter-box">
+          <form className="seroma-filter-box" onSubmit={(e) => void handleRunMidiSearch(e)}>
             <div className="seroma-filter-group">
               <span className="seroma-filter-label">{t.colBpm}</span>
               <div className="seroma-bpm-range">
@@ -673,7 +717,18 @@ export function MidiExplorerView() {
                 })}
               </div>
             </div>
-          </div>
+
+            <button
+              type="submit"
+              className="seroma-search-submit-btn seroma-search-submit-midi seroma-search-submit-full"
+              disabled={indexingFolder}
+            >
+              <Search size={12} />
+              <span>
+                {indexingFolder ? t.indexing : t.searchBtn}
+              </span>
+            </button>
+          </form>
         ) : null}
       </div>
 
@@ -691,7 +746,7 @@ export function MidiExplorerView() {
                   : t.noDirectSamplesTitle
                 : t.midiSelectFolderHint}
             </div>
-            {selectedFolder && !midiSearch && activeFilterCount === 0 ? (
+            {selectedFolder ? (
               <IconButton
                 variant="midi"
                 disabled={indexingFolder}
@@ -700,11 +755,13 @@ export function MidiExplorerView() {
               >
                 <FolderSearch size={13} />
               </IconButton>
-            ) : activeFilterCount > 0 ? (
+            ) : null}
+            {activeFilterCount > 0 || midiSearch ? (
               <button
                 type="button"
                 className="seroma-text-link"
                 onClick={() => {
+                  setMidiSearch('');
                   setMidiBpmMin('');
                   setMidiBpmMax('');
                   setMidiKeyFilter('');
