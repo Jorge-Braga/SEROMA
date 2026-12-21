@@ -63,6 +63,42 @@ impl Storage {
         let conn = self.lock_conn()?;
         session_repo::save_session(&conn, state)
     }
+
+    /// Cria um backup consistente do SQLite (compativel com WAL via VACUUM INTO)
+    /// mantendo no maximo `max_keep` copias recentes (protecao contra perda de dados).
+    pub fn create_safe_backup(&self, backup_dir: &Path, max_keep: usize) -> AppResult<PathBuf> {
+        std::fs::create_dir_all(backup_dir)?;
+        let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S_%3f");
+        let target = backup_dir.join(format!("seroma_backup_{stamp}.db"));
+        let escaped = target.to_string_lossy().replace('\'', "''");
+
+        {
+            let conn = self.lock_conn()?;
+            conn.execute_batch(&format!("VACUUM INTO '{escaped}';"))?;
+        }
+
+        if max_keep > 0 {
+            let mut backups: Vec<PathBuf> = std::fs::read_dir(backup_dir)?
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.file_name()
+                        .and_then(|n| n.to_str())
+                        .map(|n| n.starts_with("seroma_backup_") && n.ends_with(".db"))
+                        .unwrap_or(false)
+                })
+                .collect();
+            backups.sort();
+            while backups.len() > max_keep {
+                if let Some(oldest) = backups.first().cloned() {
+                    let _ = std::fs::remove_file(oldest);
+                    backups.remove(0);
+                }
+            }
+        }
+
+        Ok(target)
+    }
 }
 
 #[cfg(test)]

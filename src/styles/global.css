@@ -410,3 +410,239 @@ select:focus-visible,
 .seroma-toast[data-tone='error'] {
   border-left-color: var(--status-error);
 }
+
+/* Controles compactos, listas, waveforms e Piano Roll (DEC-04) */
+.seroma-sidebar-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.seroma-inline-form {
+  display: flex;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+}
+
+.seroma-input,
+.seroma-select {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-app);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  min-width: 0;
+  flex: 1;
+}
+
+.seroma-input-sm {
+  max-width: 110px;
+}
+
+.seroma-input-num {
+  width: 62px;
+  flex: none;
+  text-align: right;
+}
+
+.seroma-section-label {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  margin-top: var(--space-2);
+  margin-bottom: 2px;
+  padding: 0 4px;
+}
+
+.seroma-nav-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.seroma-nav-item:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.seroma-nav-item[data-active='true'] {
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+
+.seroma-truncate {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.seroma-muted {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.seroma-cat-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.seroma-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-muted);
+  flex: 1;
+}
+
+.seroma-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.seroma-sample-row {
+  display: grid;
+  grid-template-columns: 18px 24px minmax(140px, 1.4fr) 120px 68px 46px 28px;
+  align-items: center;
+  gap: var(--space-2);
+  height: 32px;
+  padding: 0 var(--space-3);
+  border-bottom: 1px solid var(--border-subtle);
+  cursor: pointer;
+  transition: background-color var(--transition-fast);
+}
+
+.seroma-sample-row:hover {
+  background: var(--bg-hover);
+}
+
+.seroma-sample-row[data-selected='true'] {
+  background: var(--accent-primary-soft);
+}
+
+.seroma-sample-name {
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+}
+
+.seroma-mini-wave {
+  width: 120px;
+}
+
+.seroma-meta-cell {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  text-align: right;
+}
+
+.seroma-wave-detail {
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-2) var(--space-3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.seroma-wave-placeholder {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.seroma-midi-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.seroma-midi-sublist {
+  padding-left: var(--space-3);
+  border-left: 1px solid var(--border-subtle);
+  margin-left: 8px;
+}
+
+.seroma-midi-workspace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.seroma-track-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.seroma-track-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+}
+
+.seroma-track-chip[data-active='true'] {
+  border-color: var(--accent-midi);
+  background: var(--accent-midi-soft);
+}
+
+.seroma-track-name {
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.seroma-selection-bar {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.seroma-vel-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.seroma-pianoroll-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg-app);
+}

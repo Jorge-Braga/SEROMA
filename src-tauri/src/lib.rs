@@ -1,12 +1,45 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
+use seroma_core::midi_explorer::editor::{
+    clear_midi_draft, load_midi_draft, save_midi_draft, MidiEditorSession, MidiEditorSnapshot,
+    MoveNotesTransform, QuantizeGrid, QuantizeTransform, ResizeNotesTransform,
+    SetVelocityTransform, TransposeTransform,
+};
+use seroma_core::midi_explorer::library::{add_midi_root, list_midi_roots, scan_midi_paths};
+use seroma_core::midi_explorer::model::InternalInstrument;
+use seroma_core::midi_explorer::synth::{
+    render_midi_document_to_stereo, render_single_note_preview,
+};
+use seroma_core::midi_explorer::versioning::{
+    group_midi_versions, save_versioned_midi_in_folder, MidiVersionGroup,
+};
+use seroma_core::sample_browser::catalog::{
+    assign_categories_batch, create_virtual_category, delete_virtual_category,
+    list_virtual_categories, query_samples, rename_virtual_category, toggle_sample_favorite,
+    update_metadata_overrides_batch, SampleItem, SampleMetadataPatch, SampleQueryFilter,
+    VirtualCategory,
+};
+use seroma_core::sample_browser::player::{SampleBrowserPlayer, SampleTransportState};
+use seroma_core::sample_browser::scanner::{
+    list_physical_folders, list_sample_roots, scan_sample_folder, FolderNode, ScanReport,
+};
+use seroma_core::sample_browser::waveform::{get_or_compute_waveform, WaveformData};
+use seroma_core::shared::audio_engine::mixer::AudioMetrics;
+use seroma_core::shared::audio_engine::AudioEngine;
 use seroma_core::shared::contracts::{BootstrapInfo, ModuleStatus, SessionState};
-use seroma_core::shared::error::AppResult;
+use seroma_core::shared::error::{AppError, AppResult};
+use seroma_core::shared::os_bridge::drag_drop::{start_native_file_drag, DragOutcome};
+use seroma_core::shared::os_bridge::temp_manager::SessionTempManager;
 use seroma_core::shared::storage::Storage;
 use tauri::{Manager, State};
 
 pub struct AppState {
     pub storage: Storage,
+    pub audio: AudioEngine,
+    pub sample_player: Mutex<SampleBrowserPlayer>,
+    pub midi_editor: Mutex<Option<MidiEditorSession>>,
+    pub temp_manager: SessionTempManager,
 }
 
 #[tauri::command]
@@ -25,19 +58,533 @@ fn session_save_state(state: State<'_, AppState>, session: SessionState) -> AppR
 }
 
 #[tauri::command]
+fn audio_get_metrics(state: State<'_, AppState>) -> AppResult<AudioMetrics> {
+    state.audio.metrics()
+}
+
+#[tauri::command]
+fn audio_get_warning(state: State<'_, AppState>) -> Option<String> {
+    state.audio.output_warning().map(|s| s.to_string())
+}
+
+// ============================================================================
+// AMBIENTE 1: SAMPLE BROWSER
+// ============================================================================
+
+#[tauri::command]
 fn sample_browser_get_status() -> ModuleStatus {
     seroma_core::sample_browser::build_status()
 }
+
+#[tauri::command]
+fn sample_scan_folder(state: State<'_, AppState>, folder_path: String) -> AppResult<ScanReport> {
+    scan_sample_folder(&state.storage, Path::new(&folder_path))
+}
+
+#[tauri::command]
+fn sample_list_roots(state: State<'_, AppState>) -> AppResult<Vec<String>> {
+    list_sample_roots(&state.storage)
+}
+
+#[tauri::command]
+fn sample_list_folders(state: State<'_, AppState>) -> AppResult<Vec<FolderNode>> {
+    list_physical_folders(&state.storage)
+}
+
+#[tauri::command]
+fn sample_query(
+    state: State<'_, AppState>,
+    filter: SampleQueryFilter,
+) -> AppResult<Vec<SampleItem>> {
+    query_samples(&state.storage, &filter)
+}
+
+#[tauri::command]
+fn sample_get_waveform(
+    state: State<'_, AppState>,
+    sample_id: i64,
+    path: String,
+    fingerprint: String,
+    buckets: usize,
+) -> AppResult<WaveformData> {
+    get_or_compute_waveform(
+        &state.storage,
+        sample_id,
+        Path::new(&path),
+        &fingerprint,
+        buckets.clamp(16, 1024),
+    )
+}
+
+#[tauri::command]
+fn sample_play(
+    state: State<'_, AppState>,
+    index: usize,
+    path: String,
+) -> AppResult<SampleTransportState> {
+    let mut player = state
+        .sample_player
+        .lock()
+        .map_err(|_| AppError::Internal("Lock sample_player falhou".into()))?;
+    player.select_and_play(&state.audio, index, Path::new(&path))
+}
+
+#[tauri::command]
+fn sample_play_bpm(
+    state: State<'_, AppState>,
+    index: usize,
+    path: String,
+    original_bpm: f64,
+    target_bpm: f64,
+) -> AppResult<SampleTransportState> {
+    let mut player = state
+        .sample_player
+        .lock()
+        .map_err(|_| AppError::Internal("Lock sample_player falhou".into()))?;
+    player.play_with_manual_bpm(&state.audio, index, Path::new(&path), original_bpm, target_bpm)
+}
+
+#[tauri::command]
+fn sample_navigate(
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+    delta: isize,
+) -> AppResult<SampleTransportState> {
+    let mut player = state
+        .sample_player
+        .lock()
+        .map_err(|_| AppError::Internal("Lock sample_player falhou".into()))?;
+    let path_bufs: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    player.navigate_by_keyboard(&state.audio, &path_bufs, delta)
+}
+
+#[tauri::command]
+fn sample_toggle_play(state: State<'_, AppState>) -> AppResult<SampleTransportState> {
+    let mut player = state
+        .sample_player
+        .lock()
+        .map_err(|_| AppError::Internal("Lock sample_player falhou".into()))?;
+    player.toggle_play_pause(&state.audio)
+}
+
+#[tauri::command]
+fn sample_stop(state: State<'_, AppState>) -> AppResult<SampleTransportState> {
+    let mut player = state
+        .sample_player
+        .lock()
+        .map_err(|_| AppError::Internal("Lock sample_player falhou".into()))?;
+    player.stop(&state.audio)
+}
+
+#[tauri::command]
+fn sample_set_loop(state: State<'_, AppState>, enabled: bool) -> AppResult<SampleTransportState> {
+    let mut player = state
+        .sample_player
+        .lock()
+        .map_err(|_| AppError::Internal("Lock sample_player falhou".into()))?;
+    player.set_loop(&state.audio, enabled)
+}
+
+#[tauri::command]
+fn sample_seek(state: State<'_, AppState>, ratio: f32) -> AppResult<()> {
+    state.audio.seek_ratio(ratio)
+}
+
+#[tauri::command]
+fn sample_toggle_favorite(state: State<'_, AppState>, path: String) -> AppResult<bool> {
+    toggle_sample_favorite(&state.storage, &path)
+}
+
+#[tauri::command]
+fn sample_list_categories(state: State<'_, AppState>) -> AppResult<Vec<VirtualCategory>> {
+    list_virtual_categories(&state.storage)
+}
+
+#[tauri::command]
+fn sample_create_category(
+    state: State<'_, AppState>,
+    name: String,
+    kind: String,
+    parent_id: Option<i64>,
+) -> AppResult<VirtualCategory> {
+    create_virtual_category(&state.storage, &name, &kind, parent_id)
+}
+
+#[tauri::command]
+fn sample_rename_category(
+    state: State<'_, AppState>,
+    category_id: i64,
+    new_name: String,
+) -> AppResult<()> {
+    rename_virtual_category(&state.storage, category_id, &new_name)
+}
+
+#[tauri::command]
+fn sample_delete_category(state: State<'_, AppState>, category_id: i64) -> AppResult<()> {
+    delete_virtual_category(&state.storage, category_id)
+}
+
+#[tauri::command]
+fn sample_assign_categories_batch(
+    state: State<'_, AppState>,
+    sample_ids: Vec<i64>,
+    category_ids: Vec<i64>,
+) -> AppResult<usize> {
+    assign_categories_batch(&state.storage, &sample_ids, &category_ids)
+}
+
+#[tauri::command]
+fn sample_update_metadata_batch(
+    state: State<'_, AppState>,
+    sample_ids: Vec<i64>,
+    patch: SampleMetadataPatch,
+) -> AppResult<usize> {
+    update_metadata_overrides_batch(&state.storage, &sample_ids, &patch)
+}
+
+#[tauri::command]
+fn sample_drag_to_daw(path: String) -> AppResult<DragOutcome> {
+    start_native_file_drag(Path::new(&path))
+}
+
+// ============================================================================
+// AMBIENTE 2: MIDI EXPLORER
+// ============================================================================
 
 #[tauri::command]
 fn midi_explorer_get_status() -> ModuleStatus {
     seroma_core::midi_explorer::build_status()
 }
 
-fn resolve_db_path(app: &tauri::AppHandle) -> PathBuf {
+#[tauri::command]
+fn midi_scan_folder(
+    state: State<'_, AppState>,
+    folder_path: String,
+) -> AppResult<Vec<MidiVersionGroup>> {
+    let root = Path::new(&folder_path);
+    add_midi_root(&state.storage, root)?;
+    let paths = scan_midi_paths(root);
+    Ok(group_midi_versions(&paths))
+}
+
+#[tauri::command]
+fn midi_list_roots(state: State<'_, AppState>) -> AppResult<Vec<String>> {
+    list_midi_roots(&state.storage)
+}
+
+#[tauri::command]
+fn midi_open_file(state: State<'_, AppState>, path: String) -> AppResult<MidiEditorSnapshot> {
+    let session = match load_midi_draft(&state.storage, &path)? {
+        Some(draft_doc) => MidiEditorSession::from_document(draft_doc),
+        None => MidiEditorSession::open_file(Path::new(&path))?,
+    };
+    let snap = session.snapshot();
+    let mut guard = state
+        .midi_editor
+        .lock()
+        .map_err(|_| AppError::Internal("Lock midi_editor falhou".into()))?;
+    *guard = Some(session);
+    Ok(snap)
+}
+
+#[tauri::command]
+fn midi_get_snapshot(state: State<'_, AppState>) -> AppResult<Option<MidiEditorSnapshot>> {
+    let guard = state
+        .midi_editor
+        .lock()
+        .map_err(|_| AppError::Internal("Lock midi_editor falhou".into()))?;
+    Ok(guard.as_ref().map(|s| s.snapshot()))
+}
+
+#[tauri::command]
+fn midi_play(state: State<'_, AppState>, loop_enabled: bool) -> AppResult<AudioMetrics> {
+    let doc = {
+        let guard = state
+            .midi_editor
+            .lock()
+            .map_err(|_| AppError::Internal("Lock midi_editor falhou".into()))?;
+        guard
+            .as_ref()
+            .ok_or_else(|| AppError::Midi("Nenhum arquivo MIDI aberto".into()))?
+            .document()
+            .clone()
+    };
+    let pcm = render_midi_document_to_stereo(&doc, state.audio.output_sample_rate());
+    state.audio.play_stereo_pcm(pcm, loop_enabled)
+}
+
+#[tauri::command]
+fn midi_preview_note(
+    state: State<'_, AppState>,
+    pitch: u8,
+    velocity: u8,
+    instrument: InternalInstrument,
+) -> AppResult<()> {
+    let pcm = render_single_note_preview(pitch, velocity, instrument, state.audio.output_sample_rate());
+    let _ = state.audio.play_stereo_pcm(pcm, false)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn midi_stop(state: State<'_, AppState>) -> AppResult<()> {
+    state.audio.stop()
+}
+
+fn with_midi_editor<F>(state: &State<'_, AppState>, autosave: bool, f: F) -> AppResult<MidiEditorSnapshot>
+where
+    F: FnOnce(&mut MidiEditorSession) -> AppResult<()>,
+{
+    let mut guard = state
+        .midi_editor
+        .lock()
+        .map_err(|_| AppError::Internal("Lock midi_editor falhou".into()))?;
+    let editor = guard
+        .as_mut()
+        .ok_or_else(|| AppError::Midi("Nenhum arquivo MIDI aberto".into()))?;
+    f(editor)?;
+    if autosave {
+        let _ = save_midi_draft(&state.storage, editor.document());
+    }
+    Ok(editor.snapshot())
+}
+
+#[tauri::command]
+fn midi_set_active_track(
+    state: State<'_, AppState>,
+    track_index: usize,
+) -> AppResult<MidiEditorSnapshot> {
+    with_midi_editor(&state, false, |ed| ed.set_active_track(track_index))
+}
+
+#[tauri::command]
+fn midi_set_track_instrument(
+    state: State<'_, AppState>,
+    track_index: usize,
+    instrument: InternalInstrument,
+) -> AppResult<MidiEditorSnapshot> {
+    with_midi_editor(&state, false, |ed| {
+        ed.set_track_instrument(track_index, instrument)
+    })
+}
+
+#[tauri::command]
+fn midi_toggle_mute(
+    state: State<'_, AppState>,
+    track_index: usize,
+) -> AppResult<MidiEditorSnapshot> {
+    with_midi_editor(&state, false, |ed| {
+        let _ = ed.toggle_track_mute(track_index)?;
+        Ok(())
+    })
+}
+
+#[tauri::command]
+fn midi_toggle_solo(
+    state: State<'_, AppState>,
+    track_index: usize,
+) -> AppResult<MidiEditorSnapshot> {
+    with_midi_editor(&state, false, |ed| {
+        let _ = ed.toggle_track_solo(track_index)?;
+        Ok(())
+    })
+}
+
+#[tauri::command]
+fn midi_add_note(
+    state: State<'_, AppState>,
+    track_index: usize,
+    pitch: u8,
+    start_tick: u64,
+    duration_ticks: u64,
+    velocity: u8,
+) -> AppResult<MidiEditorSnapshot> {
+    with_midi_editor(&state, true, |ed| {
+        let _ = ed.add_note(track_index, pitch, start_tick, duration_ticks, velocity)?;
+        Ok(())
+    })
+}
+
+#[tauri::command]
+fn midi_delete_notes(
+    state: State<'_, AppState>,
+    track_index: usize,
+    note_ids: Vec<u64>,
+) -> AppResult<MidiEditorSnapshot> {
+    with_midi_editor(&state, true, |ed| {
+        let _ = ed.delete_notes(track_index, &note_ids)?;
+        Ok(())
+    })
+}
+
+#[tauri::command]
+fn midi_move_notes(
+    state: State<'_, AppState>,
+    track_index: usize,
+    note_ids: Vec<u64>,
+    delta_ticks: i64,
+    delta_semitones: i8,
+) -> AppResult<MidiEditorSnapshot> {
+    with_midi_editor(&state, true, |ed| {
+        ed.apply_transform(
+            Some(track_index),
+            Some(&note_ids),
+            &MoveNotesTransform {
+                delta_ticks,
+                delta_semitones,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+fn midi_resize_notes(
+    state: State<'_, AppState>,
+    track_index: usize,
+    note_ids: Vec<u64>,
+    delta_duration_ticks: i64,
+) -> AppResult<MidiEditorSnapshot> {
+    with_midi_editor(&state, true, |ed| {
+        ed.apply_transform(
+            Some(track_index),
+            Some(&note_ids),
+            &ResizeNotesTransform {
+                delta_duration_ticks,
+                min_duration_ticks: 30,
+            },
+        )
+    })
+}
+
+#[tauri::command]
+fn midi_set_velocity(
+    state: State<'_, AppState>,
+    track_index: usize,
+    note_ids: Vec<u64>,
+    velocity: u8,
+) -> AppResult<MidiEditorSnapshot> {
+    with_midi_editor(&state, true, |ed| {
+        ed.apply_transform(
+            Some(track_index),
+            Some(&note_ids),
+            &SetVelocityTransform { velocity },
+        )
+    })
+}
+
+#[tauri::command]
+fn midi_transpose(
+    state: State<'_, AppState>,
+    track_index: Option<usize>,
+    note_ids: Option<Vec<u64>>,
+    semitones: i8,
+) -> AppResult<MidiEditorSnapshot> {
+    with_midi_editor(&state, true, |ed| {
+        ed.apply_transform(
+            track_index,
+            note_ids.as_deref(),
+            &TransposeTransform { semitones },
+        )
+    })
+}
+
+#[tauri::command]
+fn midi_quantize(
+    state: State<'_, AppState>,
+    track_index: Option<usize>,
+    note_ids: Option<Vec<u64>>,
+    grid: QuantizeGrid,
+    strength: f32,
+) -> AppResult<MidiEditorSnapshot> {
+    with_midi_editor(&state, true, |ed| {
+        ed.apply_transform(
+            track_index,
+            note_ids.as_deref(),
+            &QuantizeTransform { grid, strength },
+        )
+    })
+}
+
+#[tauri::command]
+fn midi_undo(state: State<'_, AppState>) -> AppResult<MidiEditorSnapshot> {
+    with_midi_editor(&state, true, |ed| {
+        let _ = ed.undo();
+        Ok(())
+    })
+}
+
+#[tauri::command]
+fn midi_redo(state: State<'_, AppState>) -> AppResult<MidiEditorSnapshot> {
+    with_midi_editor(&state, true, |ed| {
+        let _ = ed.redo();
+        Ok(())
+    })
+}
+
+#[tauri::command]
+fn midi_drag_to_daw(state: State<'_, AppState>) -> AppResult<(DragOutcome, MidiEditorSnapshot)> {
+    let (staged_path, snap) = {
+        let mut guard = state
+            .midi_editor
+            .lock()
+            .map_err(|_| AppError::Internal("Lock midi_editor falhou".into()))?;
+        let editor = guard
+            .as_mut()
+            .ok_or_else(|| AppError::Midi("Nenhum arquivo MIDI aberto".into()))?;
+        let path = editor.stage_export_for_daw(&state.temp_manager)?;
+        (path, editor.snapshot())
+    };
+
+    let outcome = start_native_file_drag(&staged_path)?;
+    Ok((outcome, snap))
+}
+
+#[tauri::command]
+fn midi_save_version(
+    state: State<'_, AppState>,
+    alternative_folder: Option<String>,
+) -> AppResult<(String, MidiEditorSnapshot)> {
+    let mut guard = state
+        .midi_editor
+        .lock()
+        .map_err(|_| AppError::Internal("Lock midi_editor falhou".into()))?;
+    let editor = guard
+        .as_mut()
+        .ok_or_else(|| AppError::Midi("Nenhum arquivo MIDI aberto".into()))?;
+
+    let saved_path = match alternative_folder {
+        Some(folder) => {
+            let source = editor
+                .document()
+                .source_path
+                .as_deref()
+                .ok_or_else(|| AppError::Validation("Documento sem caminho de origem".into()))?;
+            let bytes = seroma_core::midi_explorer::parser::write_smf(editor.document());
+            let p = save_versioned_midi_in_folder(Path::new(source), Path::new(&folder), &bytes)?;
+            editor.dismiss_save_offer();
+            p
+        }
+        None => editor.save_new_version()?,
+    };
+
+    if let Some(src) = editor.document().source_path.as_deref() {
+        let _ = clear_midi_draft(&state.storage, src);
+    }
+
+    Ok((saved_path.to_string_lossy().to_string(), editor.snapshot()))
+}
+
+#[tauri::command]
+fn midi_dismiss_save_offer(state: State<'_, AppState>) -> AppResult<MidiEditorSnapshot> {
+    with_midi_editor(&state, false, |ed| {
+        ed.dismiss_save_offer();
+        Ok(())
+    })
+}
+
+fn resolve_data_dir(app: &tauri::AppHandle) -> PathBuf {
     match app.path().app_data_dir() {
-        Ok(dir) => dir.join("seroma.db"),
-        Err(_) => PathBuf::from(".seroma-dev").join("seroma.db"),
+        Ok(dir) => dir,
+        Err(_) => PathBuf::from(".seroma-dev"),
     }
 }
 
@@ -45,17 +592,81 @@ fn resolve_db_path(app: &tauri::AppHandle) -> PathBuf {
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            let db_path = resolve_db_path(app.handle());
+            let data_dir = resolve_data_dir(app.handle());
+            let db_path = data_dir.join("seroma.db");
             let storage = Storage::open(&db_path)?;
-            app.manage(AppState { storage });
+
+            // Backup rotativo silencioso no boot (mantem ultimas 5 copias)
+            let _ = storage.create_safe_backup(&data_dir.join("backups"), 5);
+
+            let temp_manager = SessionTempManager::new_system()?;
+            let _ = SessionTempManager::cleanup_stale_sessions(
+                &std::env::temp_dir(),
+                Some(temp_manager.session_dir()),
+            );
+
+            let audio = AudioEngine::new_warm();
+
+            app.manage(AppState {
+                storage,
+                audio,
+                sample_player: Mutex::new(SampleBrowserPlayer::default()),
+                midi_editor: Mutex::new(None),
+                temp_manager,
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             app_get_bootstrap_info,
             session_get_state,
             session_save_state,
+            audio_get_metrics,
+            audio_get_warning,
             sample_browser_get_status,
+            sample_scan_folder,
+            sample_list_roots,
+            sample_list_folders,
+            sample_query,
+            sample_get_waveform,
+            sample_play,
+            sample_play_bpm,
+            sample_navigate,
+            sample_toggle_play,
+            sample_stop,
+            sample_set_loop,
+            sample_seek,
+            sample_toggle_favorite,
+            sample_list_categories,
+            sample_create_category,
+            sample_rename_category,
+            sample_delete_category,
+            sample_assign_categories_batch,
+            sample_update_metadata_batch,
+            sample_drag_to_daw,
             midi_explorer_get_status,
+            midi_scan_folder,
+            midi_list_roots,
+            midi_open_file,
+            midi_get_snapshot,
+            midi_play,
+            midi_preview_note,
+            midi_stop,
+            midi_set_active_track,
+            midi_set_track_instrument,
+            midi_toggle_mute,
+            midi_toggle_solo,
+            midi_add_note,
+            midi_delete_notes,
+            midi_move_notes,
+            midi_resize_notes,
+            midi_set_velocity,
+            midi_transpose,
+            midi_quantize,
+            midi_undo,
+            midi_redo,
+            midi_drag_to_daw,
+            midi_save_version,
+            midi_dismiss_save_offer,
         ])
         .run(tauri::generate_context!())
         .expect("Erro ao executar aplicacao SEROMA");
