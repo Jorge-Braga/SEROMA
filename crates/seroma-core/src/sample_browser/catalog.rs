@@ -147,20 +147,49 @@ pub fn query_samples(storage: &Storage, filter: &SampleQueryFilter) -> AppResult
     }
 
     if let Some(cat_id) = filter.category_id {
-        // Inclui a propria categoria + subcategorias diretas (ex.: Drums inclui Kick, Snare, Hi-Hat...)
-        // e tambem faz correspondencia automatica por instrumento/tipo quando nao classificado manualmente
+        // CTE recursiva: inclui a categoria selecionada e todos os seus descendentes
+        // (ex.: Genero -> Cordas -> Bass) permitindo multipla alocacao sem copia fisica.
         conditions.push(
             "(
                 EXISTS (
                     SELECT 1 FROM sample_categories sc
                     WHERE sc.sample_id = s.id
-                      AND (sc.category_id = ? OR sc.category_id IN (SELECT id FROM virtual_categories WHERE parent_id = ?))
+                      AND sc.category_id IN (
+                          WITH RECURSIVE cat_tree(id) AS (
+                              SELECT ?
+                              UNION ALL
+                              SELECT vc.id FROM virtual_categories vc
+                              JOIN cat_tree ct ON vc.parent_id = ct.id
+                          )
+                          SELECT id FROM cat_tree
+                      )
                 )
-                OR LOWER(COALESCE(s.instrument_override, s.instrument, '')) IN (
-                    SELECT LOWER(name) FROM virtual_categories WHERE id = ? OR parent_id = ?
+                OR (
+                    (SELECT kind FROM virtual_categories WHERE id = ?) IN ('instrument', 'sample_type')
+                    AND (
+                        LOWER(COALESCE(s.instrument_override, s.instrument, '')) IN (
+                            WITH RECURSIVE cat_tree(id, name) AS (
+                                SELECT id, name FROM virtual_categories WHERE id = ?
+                                UNION ALL
+                                SELECT vc.id, vc.name FROM virtual_categories vc
+                                JOIN cat_tree ct ON vc.parent_id = ct.id
+                            )
+                            SELECT LOWER(name) FROM cat_tree
+                        )
+                        OR LOWER(COALESCE(s.sample_type_override, s.sample_type, '')) IN (
+                            WITH RECURSIVE cat_tree(id, name) AS (
+                                SELECT id, name FROM virtual_categories WHERE id = ?
+                                UNION ALL
+                                SELECT vc.id, vc.name FROM virtual_categories vc
+                                JOIN cat_tree ct ON vc.parent_id = ct.id
+                            )
+                            SELECT LOWER(name) FROM cat_tree
+                        )
+                    )
                 )
-                OR LOWER(COALESCE(s.sample_type_override, s.sample_type, '')) IN (
-                    SELECT LOWER(name) FROM virtual_categories WHERE id = ? OR parent_id = ?
+                OR (
+                    (SELECT kind FROM virtual_categories WHERE id = ?) = 'genre'
+                    AND LOWER(COALESCE(s.genre_override, s.genre, '')) = LOWER((SELECT name FROM virtual_categories WHERE id = ?))
                 )
             )".into(),
         );
@@ -320,6 +349,89 @@ pub fn list_virtual_categories(storage: &Storage) -> AppResult<Vec<VirtualCatego
         })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
+}
+
+/// Cria um genero virtual ja populado com subpastas musicais editaveis
+/// (Drums -> Kick/Snare/Hi-Hat, Cordas -> Bass/Guitar/Violao, Teclas & Synth, Vocais & FX).
+pub fn create_genre_with_subfolders(
+    storage: &Storage,
+    genre_name: &str,
+) -> AppResult<VirtualCategory> {
+    let clean = genre_name.trim();
+    if clean.is_empty() {
+        return Err(AppError::Validation("Nome do genero nao pode ser vazio".into()));
+    }
+
+    let mut conn = storage.lock_conn()?;
+    let tx = conn.transaction()?;
+
+    tx.execute(
+        "INSERT INTO virtual_categories (parent_id, name, kind) VALUES (NULL, ?1, 'genre')",
+        params![clean],
+    )?;
+    let genre_id = tx.last_insert_rowid();
+
+    type SubGroup = (&'static str, &'static str, &'static [(&'static str, &'static str)]);
+    let template: &[SubGroup] = &[
+        (
+            "Drums",
+            "category",
+            &[
+                ("Kick", "category"),
+                ("Snare", "category"),
+                ("Hi-Hat", "category"),
+                ("Perc", "category"),
+            ],
+        ),
+        (
+            "Cordas",
+            "category",
+            &[
+                ("Bass", "category"),
+                ("Guitar", "category"),
+                ("Violão", "category"),
+            ],
+        ),
+        ("Teclas & Synth", "category", &[]),
+        ("Vocais & FX", "category", &[]),
+    ];
+
+    for (grp_name, grp_kind, leaves) in template {
+        tx.execute(
+            "INSERT INTO virtual_categories (parent_id, name, kind) VALUES (?1, ?2, ?3)",
+            params![genre_id, grp_name, grp_kind],
+        )?;
+        let grp_id = tx.last_insert_rowid();
+        for (leaf_name, leaf_kind) in *leaves {
+            tx.execute(
+                "INSERT INTO virtual_categories (parent_id, name, kind) VALUES (?1, ?2, ?3)",
+                params![grp_id, leaf_name, leaf_kind],
+            )?;
+        }
+    }
+
+    tx.commit()?;
+
+    Ok(VirtualCategory {
+        id: genre_id,
+        parent_id: None,
+        name: clean.to_string(),
+        kind: "genre".to_string(),
+    })
+}
+
+/// Remove um sample de uma categoria virtual especifica (sem alterar o arquivo original nem outras categorias).
+pub fn unassign_category_from_sample(
+    storage: &Storage,
+    sample_id: i64,
+    category_id: i64,
+) -> AppResult<usize> {
+    let conn = storage.lock_conn()?;
+    let deleted = conn.execute(
+        "DELETE FROM sample_categories WHERE sample_id = ?1 AND category_id = ?2",
+        params![sample_id, category_id],
+    )?;
+    Ok(deleted)
 }
 
 /// Classificacao individual ou em lote em multiplas categorias virtuais (nao destrutivo).
@@ -567,5 +679,63 @@ mod tests {
         )
         .expect("violao");
         assert_eq!(violoes.len(), 1);
+
+        // Genero com subpastas + mesmo sample presente em multiplos lugares sem copia fisica
+        let soul_genre = create_genre_with_subfolders(&storage, "Soul").expect("genre pack");
+        let funk_genre = create_genre_with_subfolders(&storage, "Funk").expect("funk pack");
+        let all_cats = list_virtual_categories(&storage).expect("all cats");
+        let soul_cordas = all_cats
+            .iter()
+            .find(|c| c.parent_id == Some(soul_genre.id) && c.name == "Cordas")
+            .expect("soul cordas");
+        let soul_guitar = all_cats
+            .iter()
+            .find(|c| c.parent_id == Some(soul_cordas.id) && c.name == "Guitar")
+            .expect("soul guitar");
+        let funk_cordas = all_cats
+            .iter()
+            .find(|c| c.parent_id == Some(funk_genre.id) && c.name == "Cordas")
+            .expect("funk cordas");
+        let funk_guitar = all_cats
+            .iter()
+            .find(|c| c.parent_id == Some(funk_cordas.id) && c.name == "Guitar")
+            .expect("funk guitar");
+
+        let g_id = violoes[0].id;
+        assign_categories_batch(&storage, &[g_id], &[soul_guitar.id, funk_guitar.id])
+            .expect("multi-place assign");
+
+        // Aparece tanto em Soul quanto em Funk (via CTE recursiva!) sem duplicar arquivo
+        let in_soul = query_samples(
+            &storage,
+            &SampleQueryFilter {
+                category_id: Some(soul_genre.id),
+                ..Default::default()
+            },
+        )
+        .expect("in soul");
+        assert!(in_soul.iter().any(|s| s.id == g_id));
+
+        let in_funk = query_samples(
+            &storage,
+            &SampleQueryFilter {
+                category_id: Some(funk_genre.id),
+                ..Default::default()
+            },
+        )
+        .expect("in funk");
+        assert!(in_funk.iter().any(|s| s.id == g_id));
+
+        // Remover apenas de Funk preserva em Soul
+        unassign_category_from_sample(&storage, g_id, funk_guitar.id).expect("unassign funk");
+        let in_funk_after = query_samples(
+            &storage,
+            &SampleQueryFilter {
+                category_id: Some(funk_guitar.id),
+                ..Default::default()
+            },
+        )
+        .expect("in funk after");
+        assert!(in_funk_after.is_empty());
     }
 }

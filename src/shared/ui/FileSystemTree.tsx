@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
+  ExternalLink,
   Folder,
   FolderOpen,
   HardDrive,
@@ -133,6 +134,18 @@ export function FileSystemTree({
           </button>
 
           <div className="seroma-tree-actions">
+            <button
+              type="button"
+              className="seroma-tree-action-btn"
+              title="Abrir pasta no Windows Explorer"
+              onClick={(e) => {
+                e.stopPropagation();
+                void ipcClient.revealInExplorer(entry.path);
+              }}
+            >
+              <ExternalLink size={11} />
+            </button>
+
             {onRecursiveIndex ? (
               <button
                 type="button"

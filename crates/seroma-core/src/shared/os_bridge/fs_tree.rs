@@ -112,6 +112,35 @@ pub fn list_directory_children(dir_path: &Path) -> AppResult<Vec<FsEntry>> {
     Ok(out)
 }
 
+/// Abre a pasta (ou seleciona o arquivo) no explorador nativo do sistema operacional
+/// sem mover, copiar ou alterar o arquivo original.
+pub fn reveal_in_explorer(path: &Path) -> AppResult<()> {
+    if !path.exists() {
+        return Err(AppError::Validation(format!(
+            "Caminho nao encontrado para abrir no Explorer: {}",
+            path.display()
+        )));
+    }
+
+    #[cfg(windows)]
+    {
+        let mut cmd = std::process::Command::new("explorer.exe");
+        if path.is_file() {
+            cmd.arg(format!("/select,{}", path.display()));
+        } else {
+            cmd.arg(path);
+        }
+        cmd.spawn()?;
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
+
 fn has_subdirectories(dir: &Path) -> bool {
     let Ok(rd) = fs::read_dir(dir) else {
         return false;

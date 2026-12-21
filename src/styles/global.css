@@ -935,6 +935,11 @@ select:focus-visible,
   color: var(--accent-primary);
 }
 
+.seroma-popover-item[data-checked='true'] {
+  color: var(--accent-primary);
+  font-weight: 500;
+}
+
 /* Faixa compacta de informações técnicas e edição inline do sample selecionado */
 .seroma-sample-info-strip {
   display: flex;

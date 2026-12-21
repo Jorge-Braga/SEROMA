@@ -5,11 +5,13 @@ import {
   ChevronsUpDown,
   ChevronDown,
   ChevronRight,
+  ExternalLink,
   Folder,
   FolderPlus,
   GripVertical,
   Heart,
   MoreVertical,
+  Music,
   Pencil,
   Play,
   Plus,
@@ -77,6 +79,7 @@ export function SampleBrowserView() {
   const [expandedCats, setExpandedCats] = useState<Record<number, boolean>>({});
   const [newCategoryName, setNewCategoryName] = useState('');
   const [newCategoryParentId, setNewCategoryParentId] = useState<number | null>(null);
+  const [newCategoryAsGenre, setNewCategoryAsGenre] = useState(false);
 
   const [search, setSearch] = useState('');
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
@@ -315,36 +318,173 @@ export function SampleBrowserView() {
     event.preventDefault();
     if (!newCategoryName.trim()) return;
     try {
-      await ipcClient.createVirtualCategory(
-        newCategoryName.trim(),
-        'instrument',
-        newCategoryParentId,
-      );
-      setNewCategoryName('');
-      if (newCategoryParentId !== null) {
-        setExpandedCats((prev) => ({ ...prev, [newCategoryParentId]: true }));
+      if (newCategoryAsGenre && newCategoryParentId === null) {
+        const created = await ipcClient.createGenrePack(newCategoryName.trim());
+        setExpandedCats((prev) => ({ ...prev, [created.id]: true }));
+        showToast({
+          message: `Gênero "${created.name}" criado com subpastas musicais (sem cópias físicas).`,
+          tone: 'ok',
+        });
+      } else {
+        await ipcClient.createVirtualCategory(
+          newCategoryName.trim(),
+          newCategoryParentId === null ? 'category' : 'category',
+          newCategoryParentId,
+        );
+        if (newCategoryParentId !== null) {
+          setExpandedCats((prev) => ({ ...prev, [newCategoryParentId]: true }));
+        }
       }
+      setNewCategoryName('');
       setNewCategoryParentId(null);
+      setNewCategoryAsGenre(false);
       await refreshLibrary();
     } catch (err) {
       showToast({ message: String(err), tone: 'error' });
     }
   };
 
-  const handleAssignSampleToCategory = async (sampleIds: number[], categoryId: number, catName: string) => {
-    if (sampleIds.length === 0) return;
+  const handleToggleSampleCategory = async (
+    sample: SampleItem,
+    categoryId: number,
+    catName: string,
+  ) => {
+    const alreadyIn = sample.category_ids.includes(categoryId);
     try {
-      await ipcClient.assignCategoriesBatch(sampleIds, [categoryId]);
-      showToast({
-        message: `Adicionado em "${catName}" sem alterar os arquivos originais.`,
-        tone: 'ok',
-      });
-      setOpenAddMenuFor(null);
+      if (alreadyIn) {
+        await ipcClient.unassignCategory(sample.id, categoryId);
+        showToast({
+          message: `Removido de "${catName}" (arquivo original preservado).`,
+          tone: 'info',
+        });
+      } else {
+        await ipcClient.assignCategoriesBatch([sample.id], [categoryId]);
+        showToast({
+          message: `Vinculado em "${catName}" (sem cópia física).`,
+          tone: 'ok',
+        });
+      }
       await refreshLibrary();
     } catch (err) {
       showToast({ message: String(err), tone: 'error' });
     }
   };
+
+  const handleAssignBatchToCategory = async (
+    sampleIds: number[],
+    categoryId: number,
+    catName: string,
+  ) => {
+    if (sampleIds.length === 0) return;
+    try {
+      await ipcClient.assignCategoriesBatch(sampleIds, [categoryId]);
+      showToast({
+        message: `${sampleIds.length} sample(s) vinculado(s) em "${catName}" sem cópia física.`,
+        tone: 'ok',
+      });
+      await refreshLibrary();
+    } catch (err) {
+      showToast({ message: String(err), tone: 'error' });
+    }
+  };
+
+  const renderCategoryTree = (parentId: number | null, depth: number): React.ReactNode => {
+    const nodes = categories.filter((c) => c.parent_id === parentId);
+    if (nodes.length === 0) return null;
+
+    return nodes.map((cat) => {
+      const hasChildren = categories.some((sub) => sub.parent_id === cat.id);
+      const isOpen = !!expandedCats[cat.id];
+      return (
+        <div key={cat.id}>
+          <div
+            className="seroma-cat-row"
+            style={{ paddingLeft: `${depth * 12}px` }}
+          >
+            {hasChildren ? (
+              <button
+                type="button"
+                className="seroma-tree-chevron"
+                aria-label={isOpen ? `Recolher ${cat.name}` : `Expandir ${cat.name}`}
+                onClick={() =>
+                  setExpandedCats((prev) => ({ ...prev, [cat.id]: !isOpen }))
+                }
+              >
+                {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+              </button>
+            ) : (
+              <span className="seroma-tree-spacer" />
+            )}
+
+            <button
+              type="button"
+              className="seroma-nav-item"
+              data-active={selectedCategoryId === cat.id}
+              onClick={() => {
+                setSelectedFolder(null);
+                setSelectedCategoryId(selectedCategoryId === cat.id ? null : cat.id);
+              }}
+            >
+              {cat.kind === 'genre' ? <Music size={12} /> : <Folder size={12} />}
+              <span className="seroma-truncate">{cat.name}</span>
+            </button>
+
+            {selectedIds.length > 0 ? (
+              <IconButton
+                title={`Vincular ${selectedIds.length} sample(s) em ${cat.name}`}
+                onClick={() =>
+                  void handleAssignBatchToCategory(selectedIds, cat.id, cat.name)
+                }
+                label={`+${selectedIds.length}`}
+              />
+            ) : (
+              <div className="seroma-tree-actions">
+                <button
+                  type="button"
+                  className="seroma-tree-action-btn"
+                  title={`Criar subpasta em ${cat.name}`}
+                  onClick={() => {
+                    setNewCategoryAsGenre(false);
+                    setNewCategoryParentId(cat.id);
+                  }}
+                >
+                  <FolderPlus size={11} />
+                </button>
+                <button
+                  type="button"
+                  className="seroma-tree-action-btn"
+                  title={`Remover pasta virtual ${cat.name}`}
+                  onClick={() =>
+                    void ipcClient
+                      .deleteVirtualCategory(cat.id)
+                      .then(() => refreshLibrary())
+                  }
+                >
+                  <Trash2 size={11} />
+                </button>
+              </div>
+            )}
+          </div>
+
+          {isOpen && hasChildren ? renderCategoryTree(cat.id, depth + 1) : null}
+        </div>
+      );
+    });
+  };
+
+  // Lista achatada com trilha hierarquica para o menu "+" de multi-alocacao
+  const flatCategoryOptions = useMemo(() => {
+    const result: { id: number; label: string }[] = [];
+    const walk = (parentId: number | null, prefix: string) => {
+      for (const c of categories.filter((x) => x.parent_id === parentId)) {
+        const label = prefix ? `${prefix} › ${c.name}` : c.name;
+        result.push({ id: c.id, label });
+        walk(c.id, label);
+      }
+    };
+    walk(null, '');
+    return result;
+  }, [categories]);
 
   const handleSaveMetaDraft = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -385,6 +525,7 @@ export function SampleBrowserView() {
       />
 
       <div className="seroma-sidebar-body">
+        {/* 1. RAÍZES DO COMPUTADOR NO TOPO */}
         <button
           type="button"
           className="seroma-nav-item"
@@ -398,151 +539,6 @@ export function SampleBrowserView() {
           <span>Toda a biblioteca indexada</span>
         </button>
 
-        <div className="seroma-section-label">Coleções & Instrumentos</div>
-        <button
-          type="button"
-          className="seroma-nav-item"
-          data-active={favoritesOnly}
-          onClick={() => setFavoritesOnly((v) => !v)}
-        >
-          <Heart size={13} fill={favoritesOnly ? 'currentColor' : 'none'} />
-          <span>Favoritos</span>
-        </button>
-
-        {categories
-          .filter((c) => c.parent_id === null)
-          .map((cat) => {
-            const subcats = categories.filter((sub) => sub.parent_id === cat.id);
-            const isOpen = !!expandedCats[cat.id];
-            return (
-              <div key={cat.id}>
-                <div className="seroma-cat-row">
-                  {subcats.length > 0 ? (
-                    <button
-                      type="button"
-                      className="seroma-tree-chevron"
-                      aria-label={isOpen ? `Recolher ${cat.name}` : `Expandir ${cat.name}`}
-                      onClick={() =>
-                        setExpandedCats((prev) => ({ ...prev, [cat.id]: !isOpen }))
-                      }
-                    >
-                      {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                    </button>
-                  ) : (
-                    <span className="seroma-tree-spacer" />
-                  )}
-                  <button
-                    type="button"
-                    className="seroma-nav-item"
-                    data-active={selectedCategoryId === cat.id}
-                    onClick={() => {
-                      setSelectedFolder(null);
-                      setSelectedCategoryId(selectedCategoryId === cat.id ? null : cat.id);
-                    }}
-                  >
-                    <Folder size={13} />
-                    <span className="seroma-truncate">{cat.name}</span>
-                  </button>
-                  {selectedIds.length > 0 ? (
-                    <IconButton
-                      title={`Adicionar ${selectedIds.length} sample(s) em ${cat.name}`}
-                      onClick={() =>
-                        void handleAssignSampleToCategory(selectedIds, cat.id, cat.name)
-                      }
-                      label={`+${selectedIds.length}`}
-                    />
-                  ) : (
-                    <div className="seroma-tree-actions">
-                      <button
-                        type="button"
-                        className="seroma-tree-action-btn"
-                        title={`Criar subpasta em ${cat.name}`}
-                        onClick={() => setNewCategoryParentId(cat.id)}
-                      >
-                        <FolderPlus size={11} />
-                      </button>
-                      <button
-                        type="button"
-                        className="seroma-tree-action-btn"
-                        title={`Remover pasta ${cat.name}`}
-                        onClick={() =>
-                          void ipcClient
-                            .deleteVirtualCategory(cat.id)
-                            .then(() => refreshLibrary())
-                        }
-                      >
-                        <Trash2 size={11} />
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {isOpen && subcats.length > 0 ? (
-                  <div className="seroma-midi-sublist">
-                    {subcats.map((sub) => (
-                      <div key={sub.id} className="seroma-cat-row">
-                        <button
-                          type="button"
-                          className="seroma-nav-item"
-                          data-active={selectedCategoryId === sub.id}
-                          onClick={() => {
-                            setSelectedFolder(null);
-                            setSelectedCategoryId(
-                              selectedCategoryId === sub.id ? null : sub.id,
-                            );
-                          }}
-                        >
-                          <Folder size={12} />
-                          <span className="seroma-truncate">{sub.name}</span>
-                        </button>
-                        {selectedIds.length > 0 ? (
-                          <IconButton
-                            title={`Adicionar ${selectedIds.length} sample(s) em ${sub.name}`}
-                            onClick={() =>
-                              void handleAssignSampleToCategory(selectedIds, sub.id, sub.name)
-                            }
-                            label={`+${selectedIds.length}`}
-                          />
-                        ) : (
-                          <div className="seroma-tree-actions">
-                            <button
-                              type="button"
-                              className="seroma-tree-action-btn"
-                              title={`Remover subpasta ${sub.name}`}
-                              onClick={() =>
-                                void ipcClient
-                                  .deleteVirtualCategory(sub.id)
-                                  .then(() => refreshLibrary())
-                              }
-                            >
-                              <Trash2 size={11} />
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-            );
-          })}
-
-        <form className="seroma-inline-form" onSubmit={handleCreateCategory}>
-          <input
-            className="seroma-input"
-            placeholder={
-              newCategoryParentId
-                ? `Subpasta em ${categories.find((c) => c.id === newCategoryParentId)?.name ?? ''}...`
-                : 'Nova pasta musical...'
-            }
-            value={newCategoryName}
-            onChange={(e) => setNewCategoryName(e.target.value)}
-          />
-          <IconButton type="submit" title="Criar pasta virtual">
-            <FolderPlus size={14} />
-          </IconButton>
-        </form>
-
         <FileSystemTree
           pinnedRoots={pinnedRoots}
           selectedPath={selectedFolder}
@@ -555,6 +551,48 @@ export function SampleBrowserView() {
           }
           onRecursiveIndex={(path) => void handleRecursiveIndex(path)}
         />
+
+        {/* 2. FAVORITOS & GÊNEROS / COLEÇÕES VIRTUAIS EMBAIXO (SEM CÓPIA FÍSICA) */}
+        <div className="seroma-section-label">Favoritos & Gêneros (Virtuais)</div>
+        <button
+          type="button"
+          className="seroma-nav-item"
+          data-active={favoritesOnly}
+          onClick={() => setFavoritesOnly((v) => !v)}
+        >
+          <Heart size={13} fill={favoritesOnly ? 'currentColor' : 'none'} />
+          <span>Favoritos</span>
+        </button>
+
+        {renderCategoryTree(null, 0)}
+
+        <form className="seroma-inline-form" onSubmit={handleCreateCategory}>
+          <input
+            className="seroma-input"
+            placeholder={
+              newCategoryParentId
+                ? `Subpasta em ${categories.find((c) => c.id === newCategoryParentId)?.name ?? ''}...`
+                : newCategoryAsGenre
+                  ? 'Nome do gênero (com subpastas)...'
+                  : 'Nova pasta virtual...'
+            }
+            value={newCategoryName}
+            onChange={(e) => setNewCategoryName(e.target.value)}
+          />
+          <IconButton
+            active={newCategoryAsGenre}
+            title="Criar gênero completo com subpastas (Drums/Kick/Snare, Cordas/Bass/Guitar/Violão...)"
+            onClick={() => {
+              setNewCategoryParentId(null);
+              setNewCategoryAsGenre((v) => !v);
+            }}
+          >
+            <Music size={13} />
+          </IconButton>
+          <IconButton type="submit" title="Criar">
+            <FolderPlus size={14} />
+          </IconButton>
+        </form>
       </div>
     </section>
   );
@@ -738,19 +776,25 @@ export function SampleBrowserView() {
 
                       {openAddMenuFor === item.id ? (
                         <div className="seroma-popover-menu">
-                          <div className="seroma-popover-title">Adicionar em...</div>
-                          {categories.map((cat) => (
-                            <button
-                              key={cat.id}
-                              type="button"
-                              className="seroma-popover-item"
-                              onClick={() =>
-                                void handleAssignSampleToCategory([item.id], cat.id, cat.name)
-                              }
-                            >
-                              <span>{cat.parent_id ? `↳ ${cat.name}` : cat.name}</span>
-                            </button>
-                          ))}
+                          <div className="seroma-popover-title">
+                            Vincular em pastas (sem cópia)
+                          </div>
+                          {flatCategoryOptions.map((opt) => {
+                            const checked = item.category_ids.includes(opt.id);
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                className="seroma-popover-item"
+                                data-checked={checked}
+                                onClick={() =>
+                                  void handleToggleSampleCategory(item, opt.id, opt.label)
+                                }
+                              >
+                                <span>{checked ? '✓ ' : ''}{opt.label}</span>
+                              </button>
+                            );
+                          })}
                         </div>
                       ) : null}
                     </div>
@@ -787,10 +831,12 @@ export function SampleBrowserView() {
                             className="seroma-popover-item"
                             onClick={() => {
                               setOpenMoreMenuFor(null);
-                              showToast({ message: `Arquivo original: ${item.path}`, tone: 'info' });
+                              void ipcClient.revealInExplorer(item.path).catch((err) => {
+                                showToast({ message: String(err), tone: 'error' });
+                              });
                             }}
                           >
-                            Ver caminho físico
+                            Abrir no Windows Explorer
                           </button>
                         </div>
                       ) : null}
@@ -917,6 +963,17 @@ export function SampleBrowserView() {
                 >
                   {selectedSample.folder}
                 </span>
+                <IconButton
+                  title="Abrir pasta no Windows Explorer"
+                  onClick={() =>
+                    void ipcClient.revealInExplorer(selectedSample.path).catch((err) => {
+                      showToast({ message: String(err), tone: 'error' });
+                    })
+                  }
+                  label="Explorer"
+                >
+                  <ExternalLink size={12} />
+                </IconButton>
                 <IconButton
                   title="Editar metadados localmente (não altera o arquivo original)"
                   onClick={() => setEditingMeta(true)}

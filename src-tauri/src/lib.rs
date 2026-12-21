@@ -17,10 +17,10 @@ use seroma_core::midi_explorer::versioning::{
     group_midi_versions, save_versioned_midi_in_folder, MidiVersionGroup,
 };
 use seroma_core::sample_browser::catalog::{
-    assign_categories_batch, create_virtual_category, delete_virtual_category,
-    list_virtual_categories, query_samples, rename_virtual_category, toggle_sample_favorite,
-    update_metadata_overrides_batch, SampleItem, SampleMetadataPatch, SampleQueryFilter,
-    VirtualCategory,
+    assign_categories_batch, create_genre_with_subfolders, create_virtual_category,
+    delete_virtual_category, list_virtual_categories, query_samples, rename_virtual_category,
+    toggle_sample_favorite, unassign_category_from_sample, update_metadata_overrides_batch,
+    SampleItem, SampleMetadataPatch, SampleQueryFilter, VirtualCategory,
 };
 use seroma_core::sample_browser::player::{SampleBrowserPlayer, SampleTransportState};
 use seroma_core::sample_browser::scanner::{
@@ -34,7 +34,7 @@ use seroma_core::shared::contracts::{BootstrapInfo, ModuleStatus, SessionState};
 use seroma_core::shared::error::{AppError, AppResult};
 use seroma_core::shared::os_bridge::drag_drop::{start_native_file_drag, DragOutcome};
 use seroma_core::shared::os_bridge::fs_tree::{
-    list_directory_children, list_system_roots, FsEntry,
+    list_directory_children, list_system_roots, reveal_in_explorer, FsEntry,
 };
 use seroma_core::shared::os_bridge::temp_manager::SessionTempManager;
 use seroma_core::shared::storage::Storage;
@@ -81,6 +81,11 @@ fn fs_list_system_roots() -> Vec<FsEntry> {
 #[tauri::command]
 fn fs_list_dir_children(dir_path: String) -> AppResult<Vec<FsEntry>> {
     list_directory_children(Path::new(&dir_path))
+}
+
+#[tauri::command]
+fn fs_reveal_in_explorer(path: String) -> AppResult<()> {
+    reveal_in_explorer(Path::new(&path))
 }
 
 // ============================================================================
@@ -239,6 +244,23 @@ fn sample_create_category(
     parent_id: Option<i64>,
 ) -> AppResult<VirtualCategory> {
     create_virtual_category(&state.storage, &name, &kind, parent_id)
+}
+
+#[tauri::command]
+fn sample_create_genre_pack(
+    state: State<'_, AppState>,
+    genre_name: String,
+) -> AppResult<VirtualCategory> {
+    create_genre_with_subfolders(&state.storage, &genre_name)
+}
+
+#[tauri::command]
+fn sample_unassign_category(
+    state: State<'_, AppState>,
+    sample_id: i64,
+    category_id: i64,
+) -> AppResult<usize> {
+    unassign_category_from_sample(&state.storage, sample_id, category_id)
 }
 
 #[tauri::command]
@@ -676,6 +698,7 @@ pub fn run() {
             audio_get_warning,
             fs_list_system_roots,
             fs_list_dir_children,
+            fs_reveal_in_explorer,
             sample_browser_get_status,
             sample_scan_folder,
             sample_browse_folder,
@@ -695,6 +718,8 @@ pub fn run() {
             sample_toggle_favorite,
             sample_list_categories,
             sample_create_category,
+            sample_create_genre_pack,
+            sample_unassign_category,
             sample_rename_category,
             sample_delete_category,
             sample_assign_categories_batch,

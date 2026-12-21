@@ -73,6 +73,11 @@ export const ipcClient = {
     return invoke<FsEntry[]>('fs_list_dir_children', { dirPath });
   },
 
+  async revealInExplorer(path: string): Promise<void> {
+    if (!isTauriRuntime()) return;
+    return invoke<void>('fs_reveal_in_explorer', { path });
+  },
+
   // --- Sample Browser ---
   async getSampleBrowserStatus(): Promise<ModuleStatus> {
     if (!isTauriRuntime()) {
@@ -188,6 +193,14 @@ export const ipcClient = {
       kind,
       parentId: parentId ?? null,
     });
+  },
+
+  async createGenrePack(genreName: string): Promise<VirtualCategory> {
+    return invoke<VirtualCategory>('sample_create_genre_pack', { genreName });
+  },
+
+  async unassignCategory(sampleId: number, categoryId: number): Promise<number> {
+    return invoke<number>('sample_unassign_category', { sampleId, categoryId });
   },
 
   async deleteVirtualCategory(categoryId: number): Promise<void> {
