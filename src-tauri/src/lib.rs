@@ -34,7 +34,9 @@ use seroma_core::shared::audio_engine::mixer::AudioMetrics;
 use seroma_core::shared::audio_engine::AudioEngine;
 use seroma_core::shared::contracts::{BootstrapInfo, ModuleStatus, SessionState};
 use seroma_core::shared::error::{AppError, AppResult};
-use seroma_core::shared::os_bridge::drag_drop::{start_native_file_drag, DragOutcome};
+#[cfg(not(target_os = "macos"))]
+use seroma_core::shared::os_bridge::drag_drop::start_native_file_drag;
+use seroma_core::shared::os_bridge::drag_drop::DragOutcome;
 use seroma_core::shared::os_bridge::fs_tree::{
     copy_files_to_folder, list_directory_children, list_system_roots, reveal_in_explorer, FsEntry,
 };
