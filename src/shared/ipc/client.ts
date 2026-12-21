@@ -275,6 +275,14 @@ export const ipcClient = {
     return invoke<AudioMetrics>('midi_play', { loopEnabled });
   },
 
+  async setMidiLoop(enabled: boolean): Promise<void> {
+    return invoke<void>('midi_set_loop', { enabled });
+  },
+
+  async seekMidi(ratio: number): Promise<void> {
+    return invoke<void>('midi_seek', { ratio });
+  },
+
   async previewMidiNote(
     pitch: number,
     velocity: number,

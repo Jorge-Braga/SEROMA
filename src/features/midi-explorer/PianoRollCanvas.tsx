@@ -4,15 +4,22 @@ import { MidiNote } from '../../shared/ipc/types';
 interface PianoRollCanvasProps {
   notes: MidiNote[];
   ppqn: number;
+  timeSigNum?: number;
   selectedIds: number[];
+  playheadTick?: number | null;
+  isPlaying?: boolean;
+  loopEnabled?: boolean;
+  loopEndTick?: number | null;
   onSelectNotes: (ids: number[]) => void;
   onAddNote: (pitch: number, startTick: number) => void;
   onPreviewPitch: (pitch: number) => void;
+  onSeekTick?: (tick: number) => void;
 }
 
 const MIN_PITCH = 36; // C2
 const MAX_PITCH = 84; // C6
 const KEY_COL_WIDTH = 44;
+const RULER_HEIGHT = 22;
 const ROW_HEIGHT = 14;
 const PIXELS_PER_BEAT = 64;
 
@@ -25,19 +32,45 @@ function isBlackKey(pitch: number): boolean {
 export function PianoRollCanvas({
   notes,
   ppqn,
+  timeSigNum = 4,
   selectedIds,
+  playheadTick = null,
+  isPlaying = false,
+  loopEnabled = false,
+  loopEndTick = null,
   onSelectNotes,
   onAddNote,
   onPreviewPitch,
+  onSeekTick,
 }: PianoRollCanvasProps) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rows = MAX_PITCH - MIN_PITCH + 1;
-  const totalHeight = rows * ROW_HEIGHT;
+  const gridHeight = rows * ROW_HEIGHT;
+  const totalHeight = RULER_HEIGHT + gridHeight;
+  const safePpqn = Math.max(1, ppqn);
+  const beatsPerBar = Math.max(1, timeSigNum);
   const maxTick = Math.max(
-    ppqn * 16,
-    ...notes.map((n) => n.start_tick + n.duration_ticks + ppqn * 4),
+    safePpqn * 16,
+    loopEndTick ?? 0,
+    ...notes.map((n) => n.start_tick + n.duration_ticks + safePpqn * 4),
   );
-  const totalWidth = KEY_COL_WIDTH + Math.ceil((maxTick / ppqn) * PIXELS_PER_BEAT);
+  const totalWidth = KEY_COL_WIDTH + Math.ceil((maxTick / safePpqn) * PIXELS_PER_BEAT);
+
+  // Auto-scroll horizontal suave acompanhando a barra durante a reproducao
+  useEffect(() => {
+    if (!isPlaying || playheadTick === null) return;
+    const container = scrollRef.current;
+    if (!container) return;
+    const x = KEY_COL_WIDTH + (playheadTick / safePpqn) * PIXELS_PER_BEAT;
+    const viewLeft = container.scrollLeft;
+    const viewRight = viewLeft + container.clientWidth;
+    if (x < viewLeft + KEY_COL_WIDTH + 20) {
+      container.scrollLeft = Math.max(0, x - KEY_COL_WIDTH - 40);
+    } else if (x > viewRight - 60) {
+      container.scrollLeft = Math.max(0, x - container.clientWidth * 0.35);
+    }
+  }, [isPlaying, playheadTick, safePpqn]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -57,16 +90,36 @@ export function PianoRollCanvas({
     const borderSubtle = styles.getPropertyValue('--border-subtle').trim() || '#2a2f3a';
     const borderStrong = styles.getPropertyValue('--border-strong').trim() || '#3a4150';
     const textMuted = styles.getPropertyValue('--text-muted').trim() || '#6c7486';
+    const textPrimary = styles.getPropertyValue('--text-primary').trim() || '#e8ecf2';
     const midiAccent = styles.getPropertyValue('--accent-midi').trim() || '#58b4d1';
     const primaryAccent = styles.getPropertyValue('--accent-primary').trim() || '#e0a44b';
 
     ctx.fillStyle = bgApp;
     ctx.fillRect(0, 0, totalWidth, totalHeight);
 
+    // Regua superior de compassos (clicavel para seek)
+    ctx.fillStyle = bgElevated;
+    ctx.fillRect(0, 0, totalWidth, RULER_HEIGHT);
+
+    if (loopEnabled && loopEndTick && loopEndTick > 0) {
+      const loopW = (loopEndTick / safePpqn) * PIXELS_PER_BEAT;
+      ctx.fillStyle = 'rgba(88, 180, 209, 0.16)';
+      ctx.fillRect(KEY_COL_WIDTH, 0, loopW, RULER_HEIGHT);
+      ctx.fillStyle = midiAccent;
+      ctx.fillRect(KEY_COL_WIDTH, 0, loopW, 2);
+    }
+
+    ctx.strokeStyle = borderStrong;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, RULER_HEIGHT);
+    ctx.lineTo(totalWidth, RULER_HEIGHT);
+    ctx.stroke();
+
     // Linhas de pitch + teclas musicais a esquerda
     for (let p = MAX_PITCH; p >= MIN_PITCH; p--) {
       const row = MAX_PITCH - p;
-      const y = row * ROW_HEIGHT;
+      const y = RULER_HEIGHT + row * ROW_HEIGHT;
       const black = isBlackKey(p);
 
       ctx.fillStyle = black ? bgApp : bgPanel;
@@ -90,35 +143,104 @@ export function PianoRollCanvas({
       }
     }
 
-    // Grade vertical de tempos e compassos
-    const totalBeats = Math.ceil(maxTick / ppqn);
+    // Grade vertical de tempos e compassos + numeracao na regua
+    const totalBeats = Math.ceil(maxTick / safePpqn);
     for (let b = 0; b <= totalBeats; b++) {
       const x = KEY_COL_WIDTH + b * PIXELS_PER_BEAT;
-      ctx.strokeStyle = b % 4 === 0 ? borderStrong : borderSubtle;
-      ctx.lineWidth = b % 4 === 0 ? 1.2 : 0.7;
+      const isBar = b % beatsPerBar === 0;
+      ctx.strokeStyle = isBar ? borderStrong : borderSubtle;
+      ctx.lineWidth = isBar ? 1.2 : 0.7;
       ctx.beginPath();
-      ctx.moveTo(x, 0);
+      ctx.moveTo(x, isBar ? 0 : RULER_HEIGHT);
       ctx.lineTo(x, totalHeight);
       ctx.stroke();
+
+      if (isBar) {
+        const barNum = Math.floor(b / beatsPerBar) + 1;
+        ctx.fillStyle = textMuted;
+        ctx.font = '10px Consolas, monospace';
+        ctx.fillText(`${barNum}`, x + 4, 14);
+      }
     }
 
-    // Notas MIDI
+    // Marcador de fim do loop
+    if (loopEnabled && loopEndTick && loopEndTick > 0) {
+      const loopX = KEY_COL_WIDTH + (loopEndTick / safePpqn) * PIXELS_PER_BEAT;
+      ctx.strokeStyle = midiAccent;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(loopX, RULER_HEIGHT);
+      ctx.lineTo(loopX, totalHeight);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Notas MIDI (com brilho ao vivo quando a barra passa por elas)
     const selectedSet = new Set(selectedIds);
     for (const note of notes) {
       if (note.pitch < MIN_PITCH || note.pitch > MAX_PITCH) continue;
       const row = MAX_PITCH - note.pitch;
-      const x = KEY_COL_WIDTH + (note.start_tick / ppqn) * PIXELS_PER_BEAT;
-      const w = Math.max(6, (note.duration_ticks / ppqn) * PIXELS_PER_BEAT);
-      const y = row * ROW_HEIGHT + 1;
+      const x = KEY_COL_WIDTH + (note.start_tick / safePpqn) * PIXELS_PER_BEAT;
+      const w = Math.max(6, (note.duration_ticks / safePpqn) * PIXELS_PER_BEAT);
+      const y = RULER_HEIGHT + row * ROW_HEIGHT + 1;
       const h = ROW_HEIGHT - 2;
 
       const selected = selectedSet.has(note.id);
-      ctx.fillStyle = selected ? primaryAccent : midiAccent;
-      ctx.globalAlpha = selected ? 1.0 : 0.45 + (note.velocity / 127) * 0.55;
+      const activeNow =
+        isPlaying &&
+        playheadTick !== null &&
+        playheadTick >= note.start_tick &&
+        playheadTick <= note.start_tick + note.duration_ticks;
+
+      ctx.fillStyle = activeNow ? textPrimary : selected ? primaryAccent : midiAccent;
+      ctx.globalAlpha = activeNow || selected ? 1.0 : 0.45 + (note.velocity / 127) * 0.55;
       ctx.fillRect(x, y, w, h);
       ctx.globalAlpha = 1.0;
+
+      if (activeNow) {
+        ctx.strokeStyle = primaryAccent;
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(x, y, w, h);
+      }
     }
-  }, [maxTick, notes, ppqn, selectedIds, totalHeight, totalWidth]);
+
+    // Barra acompanhando (Playhead vertical + cabecote na regua)
+    if (playheadTick !== null && playheadTick >= 0) {
+      const px = KEY_COL_WIDTH + (playheadTick / safePpqn) * PIXELS_PER_BEAT;
+      ctx.fillStyle = 'rgba(224, 164, 75, 0.10)';
+      ctx.fillRect(px - 2, RULER_HEIGHT, 4, gridHeight);
+
+      ctx.strokeStyle = primaryAccent;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(px, 0);
+      ctx.lineTo(px, totalHeight);
+      ctx.stroke();
+
+      // Cabecote triangular na regua superior
+      ctx.fillStyle = primaryAccent;
+      ctx.beginPath();
+      ctx.moveTo(px - 5, 0);
+      ctx.lineTo(px + 5, 0);
+      ctx.lineTo(px, 9);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }, [
+    beatsPerBar,
+    gridHeight,
+    isPlaying,
+    loopEnabled,
+    loopEndTick,
+    maxTick,
+    notes,
+    playheadTick,
+    safePpqn,
+    selectedIds,
+    totalHeight,
+    totalWidth,
+  ]);
 
   const handleClick = (event: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
@@ -127,7 +249,19 @@ export function PianoRollCanvas({
     const x = event.clientX - rect.left;
     const y = event.clientY - rect.top;
 
-    const row = Math.floor(y / ROW_HEIGHT);
+    // Clique na regua superior faz seek instantaneo
+    if (y < RULER_HEIGHT) {
+      if (x >= KEY_COL_WIDTH && onSeekTick) {
+        const clickedTick = Math.max(
+          0,
+          Math.round(((x - KEY_COL_WIDTH) / PIXELS_PER_BEAT) * safePpqn),
+        );
+        onSeekTick(clickedTick);
+      }
+      return;
+    }
+
+    const row = Math.floor((y - RULER_HEIGHT) / ROW_HEIGHT);
     const pitch = MAX_PITCH - row;
     if (pitch < MIN_PITCH || pitch > MAX_PITCH) return;
 
@@ -136,7 +270,10 @@ export function PianoRollCanvas({
       return;
     }
 
-    const clickedTick = Math.max(0, Math.round(((x - KEY_COL_WIDTH) / PIXELS_PER_BEAT) * ppqn));
+    const clickedTick = Math.max(
+      0,
+      Math.round(((x - KEY_COL_WIDTH) / PIXELS_PER_BEAT) * safePpqn),
+    );
     const hit = notes.find(
       (n) =>
         n.pitch === pitch &&
@@ -156,7 +293,7 @@ export function PianoRollCanvas({
       }
     } else if (event.detail >= 2) {
       // Duplo clique cria nota na grade de semicolcheia
-      const step = Math.max(1, Math.round(ppqn / 4));
+      const step = Math.max(1, Math.round(safePpqn / 4));
       const snapped = Math.floor(clickedTick / step) * step;
       onAddNote(pitch, snapped);
       onPreviewPitch(pitch);
@@ -166,7 +303,7 @@ export function PianoRollCanvas({
   };
 
   return (
-    <div className="seroma-pianoroll-scroll">
+    <div ref={scrollRef} className="seroma-pianoroll-scroll">
       <canvas
         ref={canvasRef}
         style={{ width: `${totalWidth}px`, height: `${totalHeight}px`, display: 'block' }}

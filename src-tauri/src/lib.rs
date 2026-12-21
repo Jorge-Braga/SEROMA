@@ -11,7 +11,7 @@ use seroma_core::midi_explorer::library::{
 };
 use seroma_core::midi_explorer::model::InternalInstrument;
 use seroma_core::midi_explorer::synth::{
-    render_midi_document_to_stereo, render_single_note_preview,
+    render_midi_document_with_loop, render_single_note_preview,
 };
 use seroma_core::midi_explorer::versioning::{
     group_midi_versions, save_versioned_midi_in_folder, MidiVersionGroup,
@@ -464,8 +464,18 @@ fn midi_play(state: State<'_, AppState>, loop_enabled: bool) -> AppResult<AudioM
             .document()
             .clone()
     };
-    let pcm = render_midi_document_to_stereo(&doc, state.audio.output_sample_rate());
+    let pcm = render_midi_document_with_loop(&doc, state.audio.output_sample_rate(), loop_enabled);
     state.audio.play_stereo_pcm(pcm, loop_enabled)
+}
+
+#[tauri::command]
+fn midi_set_loop(state: State<'_, AppState>, enabled: bool) -> AppResult<()> {
+    state.audio.set_loop(enabled)
+}
+
+#[tauri::command]
+fn midi_seek(state: State<'_, AppState>, ratio: f32) -> AppResult<()> {
+    state.audio.seek_ratio(ratio)
 }
 
 #[tauri::command]
@@ -828,6 +838,8 @@ pub fn run() {
             midi_open_file,
             midi_get_snapshot,
             midi_play,
+            midi_set_loop,
+            midi_seek,
             midi_preview_note,
             midi_stop,
             midi_set_active_track,

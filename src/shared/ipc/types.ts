@@ -174,6 +174,8 @@ export interface MidiVersionItem {
   is_original: boolean;
   version_label: string;
   version_order: number | null;
+  bpm?: number | null;
+  musical_key?: string | null;
 }
 
 export interface MidiVersionGroup {

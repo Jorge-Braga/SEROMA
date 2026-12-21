@@ -8,6 +8,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::shared::error::{AppError, AppResult};
+use crate::shared::music_tags::infer_bpm_and_key_from_path;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MidiVersionIdentity {
@@ -26,6 +27,8 @@ pub struct MidiVersionItem {
     pub is_original: bool,
     pub version_label: String,
     pub version_order: Option<u32>,
+    pub bpm: Option<f64>,
+    pub musical_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -214,6 +217,7 @@ pub fn group_midi_versions(paths: &[PathBuf]) -> Vec<MidiVersionGroup> {
             Some(n) => format!("edit {:02}", n),
         };
 
+        let (bpm, musical_key) = infer_bpm_and_key_from_path(path);
         let key = (folder.clone(), id.root_name.to_ascii_lowercase());
         map.entry(key).or_default().push(MidiVersionItem {
             path: path.to_string_lossy().to_string(),
@@ -222,6 +226,8 @@ pub fn group_midi_versions(paths: &[PathBuf]) -> Vec<MidiVersionGroup> {
             is_original: id.is_original,
             version_label,
             version_order: id.version_order,
+            bpm,
+            musical_key,
         });
     }
 

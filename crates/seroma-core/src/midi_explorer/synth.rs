@@ -2,19 +2,41 @@ use std::f32::consts::PI;
 
 use crate::midi_explorer::model::{InternalInstrument, MidiDocument, MidiNote};
 
+/// Calcula a quantidade de ticks de um ciclo de loop alinhado ao compasso completo.
+pub fn compute_midi_loop_ticks(doc: &MidiDocument) -> u64 {
+    let ppqn = u64::from(doc.ppqn.max(1));
+    let beats_per_bar = u64::from(doc.time_sig_num.max(1));
+    let bar_ticks = (ppqn * beats_per_bar).max(ppqn * 4);
+    let raw_ticks = doc.total_ticks().max(ppqn);
+    raw_ticks.div_ceil(bar_ticks) * bar_ticks
+}
+
 /// Renderiza um documento MIDI multipista em PCM estereo utilizando os 5 instrumentos
 /// internos do SEROMA (Piano, Baixo, Guitarra, Bateria e Synth), respeitando Mute e Solo.
 pub fn render_midi_document_to_stereo(doc: &MidiDocument, sample_rate: u32) -> Vec<f32> {
+    render_midi_document_with_loop(doc, sample_rate, false)
+}
+
+/// Renderiza o documento MIDI com comprimento exato de compasso completo quando `loop_enabled`
+/// estiver ativo (para o loop voltar cravado no tempo 1) ou com cauda natural de release em one-shot.
+pub fn render_midi_document_with_loop(
+    doc: &MidiDocument,
+    sample_rate: u32,
+    loop_enabled: bool,
+) -> Vec<f32> {
     let audible = doc.audible_track_indices();
     if audible.is_empty() || doc.ppqn == 0 || doc.bpm <= 0.0 {
         return Vec::new();
     }
 
     let seconds_per_tick = 60.0 / (doc.bpm * doc.ppqn as f64);
-    let total_ticks = doc.total_ticks();
-    // Cauda de 0.6s para release natural das ultimas notas
-    let total_seconds = total_ticks as f64 * seconds_per_tick + 0.6;
-    let total_frames = ((total_seconds * sample_rate as f64).ceil() as usize).min(sample_rate as usize * 120);
+    let total_seconds = if loop_enabled {
+        compute_midi_loop_ticks(doc) as f64 * seconds_per_tick
+    } else {
+        doc.total_ticks() as f64 * seconds_per_tick + 0.6
+    };
+    let total_frames =
+        ((total_seconds * sample_rate as f64).ceil() as usize).min(sample_rate as usize * 120);
     let mut stereo = vec![0.0f32; total_frames * 2];
 
     for track_idx in audible {

@@ -1294,3 +1294,26 @@ select:focus-visible,
 .seroma-load-more-btn:hover {
   background: var(--bg-hover);
 }
+
+.seroma-midi-filters-wrap {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-panel);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.seroma-key-btn-midi[data-active='true'] {
+  border-color: var(--accent-midi);
+  background: rgba(88, 180, 209, 0.16);
+  color: var(--accent-midi);
+}
+
+.seroma-midi-item-tags {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--text-muted);
+  padding-left: 6px;
+}
