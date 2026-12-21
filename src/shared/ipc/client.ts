@@ -78,6 +78,11 @@ export const ipcClient = {
     return invoke<void>('fs_reveal_in_explorer', { path });
   },
 
+  async copyFilesToFolder(sources: string[], destDir: string): Promise<string[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<string[]>('fs_copy_files_to_folder', { sources, destDir });
+  },
+
   // --- Sample Browser ---
   async getSampleBrowserStatus(): Promise<ModuleStatus> {
     if (!isTauriRuntime()) {

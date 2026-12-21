@@ -141,6 +141,57 @@ pub fn reveal_in_explorer(path: &Path) -> AppResult<()> {
     }
 }
 
+/// Copia arquivos fisicos para uma pasta de destino (ex.: de um HD externo para o HD principal)
+/// preservando integralmente os arquivos originais e sem jamais sobrescrever existentes no destino.
+pub fn copy_files_to_folder(sources: &[PathBuf], dest_dir: &Path) -> AppResult<Vec<PathBuf>> {
+    if !dest_dir.exists() || !dest_dir.is_dir() {
+        return Err(AppError::Validation(format!(
+            "Pasta de destino invalida: {}",
+            dest_dir.display()
+        )));
+    }
+
+    let mut copied = Vec::with_capacity(sources.len());
+    for src in sources {
+        if !src.exists() || !src.is_file() {
+            continue;
+        }
+        let file_name = src
+            .file_name()
+            .ok_or_else(|| AppError::Validation("Arquivo de origem sem nome valido".into()))?;
+        let target = allocate_non_colliding_copy_path(dest_dir, Path::new(file_name));
+        fs::copy(src, &target)?;
+        copied.push(target);
+    }
+
+    Ok(copied)
+}
+
+fn allocate_non_colliding_copy_path(dest_dir: &Path, file_name: &Path) -> PathBuf {
+    let direct = dest_dir.join(file_name);
+    if !direct.exists() {
+        return direct;
+    }
+
+    let stem = file_name
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("sample");
+    let ext = file_name.extension().and_then(|e| e.to_str());
+
+    for n in 1..=9999u32 {
+        let candidate_name = match ext {
+            Some(e) if !e.is_empty() => format!("{stem} (copia {n}).{e}"),
+            _ => format!("{stem} (copia {n})"),
+        };
+        let candidate = dest_dir.join(candidate_name);
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    direct
+}
+
 fn has_subdirectories(dir: &Path) -> bool {
     let Ok(rd) = fs::read_dir(dir) else {
         return false;
@@ -197,5 +248,33 @@ mod tests {
         assert!(!children[0].has_children);
         assert_eq!(children[1].name, "Drums");
         assert!(children[1].has_children);
+    }
+
+    #[test]
+    fn copies_samples_between_folders_preserving_originals_and_avoiding_overwrite() {
+        let dir = tempdir().expect("tempdir");
+        let src_hd = dir.path().join("HD_Externo");
+        let dst_hd = dir.path().join("HD_Principal");
+        fs::create_dir_all(&src_hd).expect("src");
+        fs::create_dir_all(&dst_hd).expect("dst");
+
+        let orig = src_hd.join("Tim_Bass_118.wav");
+        fs::write(&orig, b"AUDIO_ORIG").expect("write orig");
+
+        let first = copy_files_to_folder(std::slice::from_ref(&orig), &dst_hd).expect("copy 1");
+        assert_eq!(first.len(), 1);
+        assert_eq!(
+            first[0].file_name().and_then(|n| n.to_str()),
+            Some("Tim_Bass_118.wav")
+        );
+
+        // Segunda copia na mesma pasta nao sobrescreve a primeira
+        let second = copy_files_to_folder(std::slice::from_ref(&orig), &dst_hd).expect("copy 2");
+        assert_eq!(
+            second[0].file_name().and_then(|n| n.to_str()),
+            Some("Tim_Bass_118 (copia 1).wav")
+        );
+        // Original intacto no HD de origem
+        assert_eq!(fs::read(&orig).expect("orig intact"), b"AUDIO_ORIG");
     }
 }

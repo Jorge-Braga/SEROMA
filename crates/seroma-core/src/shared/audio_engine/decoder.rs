@@ -98,6 +98,165 @@ impl DecodedAudio {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AudioHeaderInfo {
+    pub duration_ms: u64,
+    pub sample_rate: u32,
+    pub channels: u16,
+}
+
+/// Leitura ultrarrapida apenas dos cabecalhos (sem decodificar o audio inteiro) para que
+/// abrir pastas grandes com centenas de samples seja instantaneo (<1ms por arquivo).
+pub fn probe_audio_header(path: &Path) -> AudioHeaderInfo {
+    let Some(format) = AudioFormat::from_extension(path) else {
+        return AudioHeaderInfo::default();
+    };
+
+    match format {
+        AudioFormat::Wav => probe_wav_header(path).unwrap_or_default(),
+        AudioFormat::Aiff => probe_aiff_header(path).unwrap_or_default(),
+        AudioFormat::Flac | AudioFormat::Mp3 | AudioFormat::Ogg => {
+            probe_symphonia_header(path, format).unwrap_or_default()
+        }
+    }
+}
+
+fn probe_wav_header(path: &Path) -> Option<AudioHeaderInfo> {
+    let mut file = File::open(path).ok()?;
+    let mut buf = vec![0u8; 4096];
+    let n = file.read(&mut buf).ok()?;
+    buf.truncate(n);
+    if buf.len() < 44 || &buf[0..4] != b"RIFF" || &buf[8..12] != b"WAVE" {
+        return None;
+    }
+
+    let mut pos = 12usize;
+    let mut channels = 0u16;
+    let mut sample_rate = 0u32;
+    let mut bits_per_sample = 0u16;
+    let mut data_size = 0u32;
+
+    while pos + 8 <= buf.len() {
+        let id = &buf[pos..pos + 4];
+        let size = u32::from_le_bytes([buf[pos + 4], buf[pos + 5], buf[pos + 6], buf[pos + 7]]);
+        pos += 8;
+        if id == b"fmt " && pos + 16 <= buf.len() {
+            channels = u16::from_le_bytes([buf[pos + 2], buf[pos + 3]]);
+            sample_rate = u32::from_le_bytes([buf[pos + 4], buf[pos + 5], buf[pos + 6], buf[pos + 7]]);
+            bits_per_sample = u16::from_le_bytes([buf[pos + 14], buf[pos + 15]]);
+        } else if id == b"data" {
+            data_size = size;
+            break;
+        }
+        let step = size as usize + (size as usize % 2);
+        if pos + step > buf.len() {
+            break;
+        }
+        pos += step;
+    }
+
+    if channels == 0 || sample_rate == 0 || bits_per_sample == 0 {
+        return None;
+    }
+    let bytes_per_frame = (channels as u64) * (bits_per_sample as u64 / 8).max(1);
+    let frames = if data_size > 0 {
+        data_size as u64 / bytes_per_frame
+    } else {
+        let file_len = std::fs::metadata(path).ok()?.len();
+        file_len.saturating_sub(44) / bytes_per_frame
+    };
+    let duration_ms = ((frames as u128 * 1000) / sample_rate as u128) as u64;
+    Some(AudioHeaderInfo {
+        duration_ms,
+        sample_rate,
+        channels,
+    })
+}
+
+fn probe_aiff_header(path: &Path) -> Option<AudioHeaderInfo> {
+    let mut file = File::open(path).ok()?;
+    let mut buf = vec![0u8; 4096];
+    let n = file.read(&mut buf).ok()?;
+    buf.truncate(n);
+    if buf.len() < 12 || &buf[0..4] != b"FORM" || (&buf[8..12] != b"AIFF" && &buf[8..12] != b"AIFC") {
+        return None;
+    }
+    let mut pos = 12usize;
+    while pos + 8 <= buf.len() {
+        let id = &buf[pos..pos + 4];
+        let size = u32::from_be_bytes([buf[pos + 4], buf[pos + 5], buf[pos + 6], buf[pos + 7]]) as usize;
+        pos += 8;
+        if id == b"COMM" && pos + 18 <= buf.len() {
+            let channels = u16::from_be_bytes([buf[pos], buf[pos + 1]]);
+            let frames = u32::from_be_bytes([buf[pos + 2], buf[pos + 3], buf[pos + 4], buf[pos + 5]]) as u64;
+            let mut rate_bytes = [0u8; 10];
+            rate_bytes.copy_from_slice(&buf[pos + 8..pos + 18]);
+            let sample_rate = parse_ieee80(&rate_bytes);
+            if sample_rate > 0 {
+                let duration_ms = ((frames as u128 * 1000) / sample_rate as u128) as u64;
+                return Some(AudioHeaderInfo {
+                    duration_ms,
+                    sample_rate,
+                    channels,
+                });
+            }
+            return None;
+        }
+        pos += size + (size % 2);
+    }
+    None
+}
+
+fn probe_symphonia_header(path: &Path, format: AudioFormat) -> Option<AudioHeaderInfo> {
+    use symphonia::core::codecs::CODEC_TYPE_NULL;
+    use symphonia::core::formats::FormatOptions;
+    use symphonia::core::io::MediaSourceStream;
+    use symphonia::core::meta::MetadataOptions;
+    use symphonia::core::probe::Hint;
+
+    let file = File::open(path).ok()?;
+    let mut hint = Hint::new();
+    hint.with_extension(match format {
+        AudioFormat::Flac => "flac",
+        AudioFormat::Mp3 => "mp3",
+        AudioFormat::Ogg => "ogg",
+        AudioFormat::Wav => "wav",
+        AudioFormat::Aiff => "aiff",
+    });
+
+    let mss = MediaSourceStream::new(Box::new(file), Default::default());
+    let probed = symphonia::default::get_probe()
+        .format(
+            &hint,
+            mss,
+            &FormatOptions::default(),
+            &MetadataOptions::default(),
+        )
+        .ok()?;
+
+    let track = probed
+        .format
+        .tracks()
+        .iter()
+        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)?;
+
+    let sample_rate = track.codec_params.sample_rate.unwrap_or(0);
+    let channels = track
+        .codec_params
+        .channels
+        .map(|c| c.count() as u16)
+        .unwrap_or(0);
+    let duration_ms = match (track.codec_params.n_frames, sample_rate) {
+        (Some(frames), sr) if sr > 0 => ((frames as u128 * 1000) / sr as u128) as u64,
+        _ => 0,
+    };
+    Some(AudioHeaderInfo {
+        duration_ms,
+        sample_rate,
+        channels,
+    })
+}
+
 /// Decodifica arquivos de audio mantendo o arquivo original intacto (abertura somente leitura).
 pub fn decode_audio_file(path: &Path) -> AppResult<DecodedAudio> {
     let format = AudioFormat::from_extension(path).ok_or_else(|| {

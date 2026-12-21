@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
+  ClipboardPaste,
   ExternalLink,
   Folder,
   FolderOpen,
@@ -16,10 +17,12 @@ import { FsEntry } from '../ipc/types';
 interface FileSystemTreeProps {
   pinnedRoots: string[];
   selectedPath: string | null;
+  hasClipboardFiles?: boolean;
   onSelectFolder: (path: string) => void;
   onPinRoot: (path: string) => void;
   onUnpinRoot: (path: string) => void;
   onRecursiveIndex?: (path: string) => void;
+  onPasteIntoFolder?: (destFolder: string) => void;
 }
 
 function basename(path: string): string {
@@ -31,10 +34,12 @@ function basename(path: string): string {
 export function FileSystemTree({
   pinnedRoots,
   selectedPath,
+  hasClipboardFiles = false,
   onSelectFolder,
   onPinRoot,
   onUnpinRoot,
   onRecursiveIndex,
+  onPasteIntoFolder,
 }: FileSystemTreeProps) {
   const [systemRoots, setSystemRoots] = useState<FsEntry[]>([]);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -100,6 +105,19 @@ export function FileSystemTree({
           className="seroma-tree-row"
           data-selected={isSelected}
           style={{ paddingLeft: `${depth * 14 + 4}px` }}
+          onMouseDown={(e) => {
+            // Clique no scroll (botao do meio do mouse) cola os arquivos copiados nesta pasta/HD
+            if (e.button === 1 && hasClipboardFiles && onPasteIntoFolder) {
+              e.preventDefault();
+              e.stopPropagation();
+              onPasteIntoFolder(entry.path);
+            }
+          }}
+          onAuxClick={(e) => {
+            if (e.button === 1) {
+              e.preventDefault();
+            }
+          }}
         >
           <button
             type="button"
@@ -134,6 +152,20 @@ export function FileSystemTree({
           </button>
 
           <div className="seroma-tree-actions">
+            {hasClipboardFiles && onPasteIntoFolder ? (
+              <button
+                type="button"
+                className="seroma-tree-action-btn"
+                title="Colar sample(s) copiado(s) nesta pasta (ou clique no scroll)"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onPasteIntoFolder(entry.path);
+                }}
+              >
+                <ClipboardPaste size={11} />
+              </button>
+            ) : null}
+
             <button
               type="button"
               className="seroma-tree-action-btn"

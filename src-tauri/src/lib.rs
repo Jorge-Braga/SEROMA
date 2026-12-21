@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use seroma_core::midi_explorer::editor::{
     clear_midi_draft, load_midi_draft, save_midi_draft, MidiEditorSession, MidiEditorSnapshot,
@@ -34,16 +34,16 @@ use seroma_core::shared::contracts::{BootstrapInfo, ModuleStatus, SessionState};
 use seroma_core::shared::error::{AppError, AppResult};
 use seroma_core::shared::os_bridge::drag_drop::{start_native_file_drag, DragOutcome};
 use seroma_core::shared::os_bridge::fs_tree::{
-    list_directory_children, list_system_roots, reveal_in_explorer, FsEntry,
+    copy_files_to_folder, list_directory_children, list_system_roots, reveal_in_explorer, FsEntry,
 };
 use seroma_core::shared::os_bridge::temp_manager::SessionTempManager;
 use seroma_core::shared::storage::Storage;
 use tauri::{Manager, State};
 
 pub struct AppState {
-    pub storage: Storage,
-    pub audio: AudioEngine,
-    pub sample_player: Mutex<SampleBrowserPlayer>,
+    pub storage: Arc<Storage>,
+    pub audio: Arc<AudioEngine>,
+    pub sample_player: Arc<Mutex<SampleBrowserPlayer>>,
     pub midi_editor: Mutex<Option<MidiEditorSession>>,
     pub temp_manager: SessionTempManager,
 }
@@ -79,13 +79,32 @@ fn fs_list_system_roots() -> Vec<FsEntry> {
 }
 
 #[tauri::command]
-fn fs_list_dir_children(dir_path: String) -> AppResult<Vec<FsEntry>> {
-    list_directory_children(Path::new(&dir_path))
+async fn fs_list_dir_children(dir_path: String) -> AppResult<Vec<FsEntry>> {
+    tauri::async_runtime::spawn_blocking(move || list_directory_children(Path::new(&dir_path)))
+        .await
+        .map_err(|e| AppError::Internal(format!("Falha ao listar diretorio: {e}")))?
 }
 
 #[tauri::command]
 fn fs_reveal_in_explorer(path: String) -> AppResult<()> {
     reveal_in_explorer(Path::new(&path))
+}
+
+#[tauri::command]
+async fn fs_copy_files_to_folder(
+    sources: Vec<String>,
+    dest_dir: String,
+) -> AppResult<Vec<String>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let src_paths: Vec<PathBuf> = sources.into_iter().map(PathBuf::from).collect();
+        let copied = copy_files_to_folder(&src_paths, Path::new(&dest_dir))?;
+        Ok(copied
+            .into_iter()
+            .map(|p| p.to_string_lossy().to_string())
+            .collect())
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Falha ao copiar arquivos: {e}")))?
 }
 
 // ============================================================================
@@ -98,13 +117,29 @@ fn sample_browser_get_status() -> ModuleStatus {
 }
 
 #[tauri::command]
-fn sample_scan_folder(state: State<'_, AppState>, folder_path: String) -> AppResult<ScanReport> {
-    scan_sample_folder(&state.storage, Path::new(&folder_path))
+async fn sample_scan_folder(
+    state: State<'_, AppState>,
+    folder_path: String,
+) -> AppResult<ScanReport> {
+    let storage = Arc::clone(&state.storage);
+    tauri::async_runtime::spawn_blocking(move || {
+        scan_sample_folder(&storage, Path::new(&folder_path))
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Falha no scan de pasta: {e}")))?
 }
 
 #[tauri::command]
-fn sample_browse_folder(state: State<'_, AppState>, folder_path: String) -> AppResult<ScanReport> {
-    scan_sample_folder_shallow(&state.storage, Path::new(&folder_path))
+async fn sample_browse_folder(
+    state: State<'_, AppState>,
+    folder_path: String,
+) -> AppResult<ScanReport> {
+    let storage = Arc::clone(&state.storage);
+    tauri::async_runtime::spawn_blocking(move || {
+        scan_sample_folder_shallow(&storage, Path::new(&folder_path))
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Falha ao navegar pasta: {e}")))?
 }
 
 #[tauri::command]
@@ -128,70 +163,93 @@ fn sample_list_folders(state: State<'_, AppState>) -> AppResult<Vec<FolderNode>>
 }
 
 #[tauri::command]
-fn sample_query(
+async fn sample_query(
     state: State<'_, AppState>,
     filter: SampleQueryFilter,
 ) -> AppResult<Vec<SampleItem>> {
-    query_samples(&state.storage, &filter)
+    let storage = Arc::clone(&state.storage);
+    tauri::async_runtime::spawn_blocking(move || query_samples(&storage, &filter))
+        .await
+        .map_err(|e| AppError::Internal(format!("Falha ao consultar samples: {e}")))?
 }
 
 #[tauri::command]
-fn sample_get_waveform(
+async fn sample_get_waveform(
     state: State<'_, AppState>,
     sample_id: i64,
     path: String,
     fingerprint: String,
     buckets: usize,
 ) -> AppResult<WaveformData> {
-    get_or_compute_waveform(
-        &state.storage,
-        sample_id,
-        Path::new(&path),
-        &fingerprint,
-        buckets.clamp(16, 1024),
-    )
+    let storage = Arc::clone(&state.storage);
+    tauri::async_runtime::spawn_blocking(move || {
+        get_or_compute_waveform(
+            &storage,
+            sample_id,
+            Path::new(&path),
+            &fingerprint,
+            buckets.clamp(16, 1024),
+        )
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Falha ao gerar waveform: {e}")))?
 }
 
 #[tauri::command]
-fn sample_play(
+async fn sample_play(
     state: State<'_, AppState>,
     index: usize,
     path: String,
 ) -> AppResult<SampleTransportState> {
-    let mut player = state
-        .sample_player
-        .lock()
-        .map_err(|_| AppError::Internal("Lock sample_player falhou".into()))?;
-    player.select_and_play(&state.audio, index, Path::new(&path))
+    let audio = Arc::clone(&state.audio);
+    let player_arc = Arc::clone(&state.sample_player);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut player = player_arc
+            .lock()
+            .map_err(|_| AppError::Internal("Lock sample_player falhou".into()))?;
+        player.select_and_play(&audio, index, Path::new(&path))
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Falha ao reproduzir sample: {e}")))?
 }
 
 #[tauri::command]
-fn sample_play_bpm(
+async fn sample_play_bpm(
     state: State<'_, AppState>,
     index: usize,
     path: String,
     original_bpm: f64,
     target_bpm: f64,
 ) -> AppResult<SampleTransportState> {
-    let mut player = state
-        .sample_player
-        .lock()
-        .map_err(|_| AppError::Internal("Lock sample_player falhou".into()))?;
-    player.play_with_manual_bpm(&state.audio, index, Path::new(&path), original_bpm, target_bpm)
+    let audio = Arc::clone(&state.audio);
+    let player_arc = Arc::clone(&state.sample_player);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut player = player_arc
+            .lock()
+            .map_err(|_| AppError::Internal("Lock sample_player falhou".into()))?;
+        player.play_with_manual_bpm(&audio, index, Path::new(&path), original_bpm, target_bpm)
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Falha ao reproduzir sample BPM: {e}")))?
 }
 
 #[tauri::command]
-fn sample_navigate(
+async fn sample_navigate(
     state: State<'_, AppState>,
     paths: Vec<String>,
     delta: isize,
 ) -> AppResult<SampleTransportState> {
-    let mut player = state
-        .sample_player
-        .lock()
-        .map_err(|_| AppError::Internal("Lock sample_player falhou".into()))?;
-    let path_bufs: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-    player.navigate_by_keyboard(&state.audio, &path_bufs, delta)
+    let audio = Arc::clone(&state.audio);
+    let player_arc = Arc::clone(&state.sample_player);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut player = player_arc
+            .lock()
+            .map_err(|_| AppError::Internal("Lock sample_player falhou".into()))?;
+        let path_bufs: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+        player.navigate_by_keyboard(&audio, &path_bufs, delta)
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Falha ao navegar samples: {e}")))?
 }
 
 #[tauri::command]
@@ -321,25 +379,37 @@ fn midi_explorer_get_status() -> ModuleStatus {
 }
 
 #[tauri::command]
-fn midi_scan_folder(
+async fn midi_scan_folder(
     state: State<'_, AppState>,
     folder_path: String,
 ) -> AppResult<Vec<MidiVersionGroup>> {
-    let root = Path::new(&folder_path);
-    add_midi_root(&state.storage, root)?;
-    let paths = scan_midi_paths(root);
-    Ok(group_midi_versions(&paths))
+    let storage = Arc::clone(&state.storage);
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = Path::new(&folder_path);
+        add_midi_root(&storage, root)?;
+        let paths = scan_midi_paths(root);
+        Ok(group_midi_versions(&paths))
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Falha no scan MIDI: {e}")))?
 }
 
 #[tauri::command]
-fn midi_browse_folder(folder_path: String, recursive: bool) -> AppResult<Vec<MidiVersionGroup>> {
-    let dir = Path::new(&folder_path);
-    let paths = if recursive {
-        scan_midi_paths(dir)
-    } else {
-        scan_midi_paths_shallow(dir)
-    };
-    Ok(group_midi_versions(&paths))
+async fn midi_browse_folder(
+    folder_path: String,
+    recursive: bool,
+) -> AppResult<Vec<MidiVersionGroup>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = Path::new(&folder_path);
+        let paths = if recursive {
+            scan_midi_paths(dir)
+        } else {
+            scan_midi_paths_shallow(dir)
+        };
+        Ok(group_midi_versions(&paths))
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Falha ao navegar pasta MIDI: {e}")))?
 }
 
 #[tauri::command]
@@ -705,9 +775,9 @@ pub fn run() {
             let audio = AudioEngine::new_warm();
 
             app.manage(AppState {
-                storage,
-                audio,
-                sample_player: Mutex::new(SampleBrowserPlayer::default()),
+                storage: Arc::new(storage),
+                audio: Arc::new(audio),
+                sample_player: Arc::new(Mutex::new(SampleBrowserPlayer::default())),
                 midi_editor: Mutex::new(None),
                 temp_manager,
             });
@@ -722,6 +792,7 @@ pub fn run() {
             fs_list_system_roots,
             fs_list_dir_children,
             fs_reveal_in_explorer,
+            fs_copy_files_to_folder,
             sample_browser_get_status,
             sample_scan_folder,
             sample_browse_folder,

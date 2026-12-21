@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use walkdir::WalkDir;
 
 use crate::sample_browser::metadata::{extract_sample_metadata, ExtractedMetadata};
-use crate::shared::audio_engine::decoder::{decode_audio_file, AudioFormat};
+use crate::shared::audio_engine::decoder::{probe_audio_header, AudioFormat};
 use crate::shared::error::AppResult;
 use crate::shared::storage::Storage;
 
@@ -191,15 +191,12 @@ fn scan_sample_folder_with_depth(
                 .map(|f| f.label().to_string())
                 .unwrap_or_else(|| "UNKNOWN".to_string());
 
-            let (duration_ms, sample_rate, channels) = match decode_audio_file(path) {
-                Ok(dec) => (
-                    dec.duration_ms as i64,
-                    dec.sample_rate as i64,
-                    dec.channels as i64,
-                ),
-                // Formatos comprimidos ou cabecalhos nao decodificados ainda entram no indice com duracao 0
-                Err(_) => (0, 0, 0),
-            };
+            let header = probe_audio_header(path);
+            let (duration_ms, sample_rate, channels) = (
+                header.duration_ms as i64,
+                header.sample_rate as i64,
+                header.channels as i64,
+            );
 
             let folder = path
                 .parent()

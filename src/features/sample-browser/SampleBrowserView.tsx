@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AudioLines,
   Check,
   ChevronsUpDown,
   ChevronDown,
   ChevronRight,
+  Copy,
   ExternalLink,
   Folder,
   FolderPlus,
@@ -93,8 +94,10 @@ export function SampleBrowserView() {
 
   const [samples, setSamples] = useState<SampleItem[]>([]);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [copiedPaths, setCopiedPaths] = useState<string[]>([]);
   const [openAddMenuFor, setOpenAddMenuFor] = useState<number | null>(null);
   const [openMoreMenuFor, setOpenMoreMenuFor] = useState<number | null>(null);
+  const rowRefs = useRef<Record<number, HTMLDivElement | null>>({});
 
   const startRowDragListener = useCallback(
     (event: React.MouseEvent, filePath: string) => {
@@ -263,32 +266,91 @@ export function SampleBrowserView() {
   }, [selectedSample]);
 
   useEffect(() => {
-    const visible = sortedSamples.slice(0, 40).filter((s) => !miniPeaks[s.id]);
+    const visible = sortedSamples.slice(0, 30).filter((s) => !miniPeaks[s.id]);
     if (visible.length === 0) return;
     let cancelled = false;
-    for (const item of visible) {
-      void ipcClient
-        .getSampleWaveform(item.id, item.path, item.fingerprint, 64)
-        .then((wf) => {
-          if (!cancelled) {
-            setMiniPeaks((prev) => ({ ...prev, [item.id]: wf.peaks }));
+
+    // Carrega mini-waveforms em pequenos lotes de 3 para nao congestionar disco/SQLite
+    const runQueue = async () => {
+      for (let i = 0; i < visible.length && !cancelled; i += 3) {
+        const batch = visible.slice(i, i + 3);
+        const results = await Promise.allSettled(
+          batch.map((item) =>
+            ipcClient
+              .getSampleWaveform(item.id, item.path, item.fingerprint, 64)
+              .then((wf) => ({ id: item.id, peaks: wf.peaks })),
+          ),
+        );
+        if (cancelled) return;
+        const patch: Record<number, [number, number][]> = {};
+        for (const res of results) {
+          if (res.status === 'fulfilled') {
+            patch[res.value.id] = res.value.peaks;
           }
-        })
-        .catch(() => {});
-    }
+        }
+        if (Object.keys(patch).length > 0) {
+          setMiniPeaks((prev) => ({ ...prev, ...patch }));
+        }
+      }
+    };
+
+    void runQueue();
     return () => {
       cancelled = true;
     };
   }, [sortedSamples, miniPeaks]);
 
+  const handleCopyPaths = useCallback(
+    (paths: string[], label?: string) => {
+      if (paths.length === 0) return;
+      setCopiedPaths(paths);
+      const summary =
+        paths.length === 1 && label ? label : `${paths.length} sample(s)`;
+      showToast({
+        message: `Copiado: ${summary} — clique no scroll (botão do meio) em qualquer pasta/HD para colar.`,
+        tone: 'ok',
+      });
+    },
+    [showToast],
+  );
+
+  const handlePasteIntoFolder = useCallback(
+    async (destFolder: string) => {
+      if (copiedPaths.length === 0) return;
+      try {
+        const copied = await ipcClient.copyFilesToFolder(copiedPaths, destFolder);
+        showToast({
+          message: `${copied.length} arquivo(s) copiado(s) para ${destFolder} (originais preservados).`,
+          tone: 'ok',
+        });
+        if (selectedFolder === destFolder) {
+          await ipcClient.browseSampleFolder(destFolder);
+          await refreshLibrary();
+        }
+      } catch (err) {
+        showToast({ message: String(err), tone: 'error' });
+      }
+    },
+    [copiedPaths, refreshLibrary, selectedFolder, showToast],
+  );
+
   const handlePlayItem = useCallback(
     async (index: number, item: SampleItem) => {
+      // Atualiza selecao imediatamente na UI (0ms) antes do IPC de audio
+      setTransport((prev) => ({
+        ...prev,
+        audition_active: true,
+        selected_index: index,
+        selected_path: item.path,
+      }));
       try {
         const next =
           bpmStretchEnabled && item.bpm
             ? await ipcClient.playSampleBpm(index, item.path, item.bpm, targetBpm)
             : await ipcClient.playSample(index, item.path);
-        setTransport(next);
+        setTransport((prev) =>
+          prev.selected_path === item.path ? next : prev,
+        );
       } catch (err) {
         showToast({ message: String(err), tone: 'error' });
       }
@@ -296,37 +358,82 @@ export function SampleBrowserView() {
     [bpmStretchEnabled, showToast, targetBpm],
   );
 
-  // Navegacao por teclado DEC-01 (Modo A: setas cima/baixo e Espaco)
+  // Navegacao por teclado DEC-01 (Modo A): 1 toque = 1 movimento imediato (0ms na UI)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      const tag = (event.target as HTMLElement | null)?.tagName;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName;
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
 
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         if (sortedSamples.length === 0) return;
         event.preventDefault();
+        event.stopPropagation();
+
         const delta = event.key === 'ArrowDown' ? 1 : -1;
-        void ipcClient
-          .navigateSamples(
-            sortedSamples.map((s) => s.path),
-            delta,
-          )
-          .then(setTransport)
-          .catch(() => {});
+        const cur = transport.selected_index ?? (delta > 0 ? -1 : sortedSamples.length);
+        const nextIdx = Math.max(0, Math.min(sortedSamples.length - 1, cur + delta));
+        const nextItem = sortedSamples[nextIdx];
+        if (!nextItem) return;
+
+        // Rola imediatamente para manter o item visivel
+        rowRefs.current[nextItem.id]?.scrollIntoView({ block: 'nearest' });
+
+        if (transport.audition_active) {
+          void handlePlayItem(nextIdx, nextItem);
+        } else {
+          // Modo A pausado -> navegacao silenciosa instantanea
+          setTransport((prev) => ({
+            ...prev,
+            selected_index: nextIdx,
+            selected_path: nextItem.path,
+          }));
+        }
       } else if (event.key === ' ') {
         event.preventDefault();
-        void ipcClient.toggleSamplePlay().then(setTransport).catch(() => {});
+        if (transport.audition_active) {
+          setTransport((prev) => ({ ...prev, audition_active: false }));
+          void ipcClient.stopSample().catch(() => {});
+        } else {
+          const idx = transport.selected_index ?? 0;
+          const item = sortedSamples[idx];
+          if (item) {
+            void handlePlayItem(idx, item);
+          }
+        }
+      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c') {
+        if (selectedIds.length > 0) {
+          const paths = sortedSamples
+            .filter((s) => selectedIds.includes(s.id))
+            .map((s) => s.path);
+          if (paths.length > 0) {
+            event.preventDefault();
+            handleCopyPaths(paths);
+          }
+        } else if (selectedSample) {
+          event.preventDefault();
+          handleCopyPaths([selectedSample.path], selectedSample.file_name);
+        }
       }
     };
 
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [sortedSamples]);
+    window.addEventListener('keydown', onKeyDown, { capture: true });
+    return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
+  }, [
+    handleCopyPaths,
+    handlePlayItem,
+    selectedIds,
+    selectedSample,
+    sortedSamples,
+    transport.audition_active,
+    transport.selected_index,
+  ]);
 
   const handleSelectTreeFolder = async (folderPath: string) => {
     setSelectedFolder(folderPath);
     setSelectedCategoryId(null);
     setFavoritesOnly(false);
+    setTransport((prev) => ({ ...prev, selected_index: null, selected_path: null }));
     try {
       await ipcClient.browseSampleFolder(folderPath);
       await refreshLibrary();
@@ -576,6 +683,7 @@ export function SampleBrowserView() {
         <FileSystemTree
           pinnedRoots={pinnedRoots}
           selectedPath={selectedFolder}
+          hasClipboardFiles={copiedPaths.length > 0}
           onSelectFolder={(path) => void handleSelectTreeFolder(path)}
           onPinRoot={(path) =>
             void ipcClient.pinSampleRoot(path).then(() => refreshLibrary())
@@ -584,6 +692,7 @@ export function SampleBrowserView() {
             void ipcClient.unpinSampleRoot(path).then(() => refreshLibrary())
           }
           onRecursiveIndex={(path) => void handleRecursiveIndex(path)}
+          onPasteIntoFolder={(dest) => void handlePasteIntoFolder(dest)}
         />
 
         {/* 2. FAVORITOS & GÊNEROS / COLEÇÕES VIRTUAIS EMBAIXO (SEM CÓPIA FÍSICA) */}
@@ -657,7 +766,16 @@ export function SampleBrowserView() {
             />
           </div>
         }
-        right={<Badge tone="accent">Modo A · Setas ↑/↓</Badge>}
+        right={
+          <>
+            {copiedPaths.length > 0 ? (
+              <Badge tone="accent">
+                <Copy size={11} /> {copiedPaths.length} copiado(s) · Scroll na pasta cola
+              </Badge>
+            ) : null}
+            <Badge tone="neutral">Modo A · Setas ↑/↓</Badge>
+          </>
+        }
       />
 
       {sortedSamples.length === 0 ? (
@@ -717,12 +835,25 @@ export function SampleBrowserView() {
               return (
                 <div
                   key={item.id}
+                  ref={(el) => {
+                    rowRefs.current[item.id] = el;
+                  }}
                   role="option"
                   aria-selected={isSelected}
                   className="seroma-sample-row-modern"
                   data-selected={isSelected}
                   onMouseDown={(e) => startRowDragListener(e, item.path)}
                   onDragStart={(e) => e.preventDefault()}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    const batchPaths =
+                      selectedIds.includes(item.id) && selectedIds.length > 1
+                        ? sortedSamples
+                            .filter((s) => selectedIds.includes(s.id))
+                            .map((s) => s.path)
+                        : [item.path];
+                    handleCopyPaths(batchPaths, item.file_name);
+                  }}
                   onClick={() => void handlePlayItem(idx, item)}
                 >
                   <div className="seroma-row-lead">
@@ -850,6 +981,16 @@ export function SampleBrowserView() {
 
                       {openMoreMenuFor === item.id ? (
                         <div className="seroma-popover-menu">
+                          <button
+                            type="button"
+                            className="seroma-popover-item"
+                            onClick={() => {
+                              setOpenMoreMenuFor(null);
+                              handleCopyPaths([item.path], item.file_name);
+                            }}
+                          >
+                            Copiar arquivo (colar em outro HD)
+                          </button>
                           <button
                             type="button"
                             className="seroma-popover-item"
