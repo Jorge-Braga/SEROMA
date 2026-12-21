@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 use crate::shared::error::AppResult;
 
-pub const LATEST_SCHEMA_VERSION: i64 = 1;
+pub const LATEST_SCHEMA_VERSION: i64 = 2;
 
 pub fn run_migrations(conn: &mut Connection) -> AppResult<i64> {
     conn.execute_batch(
@@ -53,6 +53,136 @@ pub fn run_migrations(conn: &mut Connection) -> AppResult<i64> {
 
             INSERT INTO schema_migrations (version, applied_at)
             VALUES (1, datetime('now'));
+            ",
+        )?;
+        tx.commit()?;
+    }
+
+    if current < 2 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(
+            "
+            CREATE TABLE IF NOT EXISTS samples (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                path TEXT NOT NULL UNIQUE,
+                folder TEXT NOT NULL,
+                file_name TEXT NOT NULL,
+                format TEXT NOT NULL,
+                size_bytes INTEGER NOT NULL,
+                mtime_secs INTEGER NOT NULL,
+                fingerprint TEXT NOT NULL,
+                duration_ms INTEGER NOT NULL DEFAULT 0,
+                sample_rate INTEGER NOT NULL DEFAULT 0,
+                channels INTEGER NOT NULL DEFAULT 0,
+                bpm REAL NULL,
+                musical_key TEXT NULL,
+                genre TEXT NULL,
+                subgenre TEXT NULL,
+                instrument TEXT NULL,
+                sample_type TEXT NULL,
+                bpm_override REAL NULL,
+                key_override TEXT NULL,
+                genre_override TEXT NULL,
+                subgenre_override TEXT NULL,
+                instrument_override TEXT NULL,
+                sample_type_override TEXT NULL,
+                indexed_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_samples_folder ON samples(folder);
+            CREATE INDEX IF NOT EXISTS idx_samples_fingerprint ON samples(fingerprint);
+            CREATE INDEX IF NOT EXISTS idx_samples_bpm ON samples(bpm, bpm_override);
+
+            CREATE TABLE IF NOT EXISTS waveform_cache (
+                sample_id INTEGER NOT NULL REFERENCES samples(id) ON DELETE CASCADE,
+                buckets INTEGER NOT NULL,
+                fingerprint TEXT NOT NULL,
+                peaks_blob BLOB NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (sample_id, buckets)
+            );
+
+            CREATE TABLE IF NOT EXISTS sample_categories (
+                sample_id INTEGER NOT NULL REFERENCES samples(id) ON DELETE CASCADE,
+                category_id INTEGER NOT NULL REFERENCES virtual_categories(id) ON DELETE CASCADE,
+                PRIMARY KEY (sample_id, category_id)
+            );
+
+            CREATE VIRTUAL TABLE IF NOT EXISTS samples_fts USING fts5(
+                file_name,
+                folder,
+                genre,
+                subgenre,
+                instrument,
+                sample_type,
+                musical_key,
+                content='samples',
+                content_rowid='id'
+            );
+
+            CREATE TRIGGER IF NOT EXISTS samples_ai AFTER INSERT ON samples BEGIN
+                INSERT INTO samples_fts(rowid, file_name, folder, genre, subgenre, instrument, sample_type, musical_key)
+                VALUES (
+                    new.id,
+                    new.file_name,
+                    new.folder,
+                    COALESCE(new.genre_override, new.genre, ''),
+                    COALESCE(new.subgenre_override, new.subgenre, ''),
+                    COALESCE(new.instrument_override, new.instrument, ''),
+                    COALESCE(new.sample_type_override, new.sample_type, ''),
+                    COALESCE(new.key_override, new.musical_key, '')
+                );
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS samples_ad AFTER DELETE ON samples BEGIN
+                INSERT INTO samples_fts(samples_fts, rowid, file_name, folder, genre, subgenre, instrument, sample_type, musical_key)
+                VALUES (
+                    'delete',
+                    old.id,
+                    old.file_name,
+                    old.folder,
+                    COALESCE(old.genre_override, old.genre, ''),
+                    COALESCE(old.subgenre_override, old.subgenre, ''),
+                    COALESCE(old.instrument_override, old.instrument, ''),
+                    COALESCE(old.sample_type_override, old.sample_type, ''),
+                    COALESCE(old.key_override, old.musical_key, '')
+                );
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS samples_au AFTER UPDATE ON samples BEGIN
+                INSERT INTO samples_fts(samples_fts, rowid, file_name, folder, genre, subgenre, instrument, sample_type, musical_key)
+                VALUES (
+                    'delete',
+                    old.id,
+                    old.file_name,
+                    old.folder,
+                    COALESCE(old.genre_override, old.genre, ''),
+                    COALESCE(old.subgenre_override, old.subgenre, ''),
+                    COALESCE(old.instrument_override, old.instrument, ''),
+                    COALESCE(old.sample_type_override, old.sample_type, ''),
+                    COALESCE(old.key_override, old.musical_key, '')
+                );
+                INSERT INTO samples_fts(rowid, file_name, folder, genre, subgenre, instrument, sample_type, musical_key)
+                VALUES (
+                    new.id,
+                    new.file_name,
+                    new.folder,
+                    COALESCE(new.genre_override, new.genre, ''),
+                    COALESCE(new.subgenre_override, new.subgenre, ''),
+                    COALESCE(new.instrument_override, new.instrument, ''),
+                    COALESCE(new.sample_type_override, new.sample_type, ''),
+                    COALESCE(new.key_override, new.musical_key, '')
+                );
+            END;
+
+            CREATE TABLE IF NOT EXISTS midi_drafts (
+                source_path TEXT PRIMARY KEY,
+                draft_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            INSERT INTO schema_migrations (version, applied_at)
+            VALUES (2, datetime('now'));
             ",
         )?;
         tx.commit()?;
