@@ -22,6 +22,9 @@
   --status-warn: #e0a44b;
   --status-error: #d96b6b;
 
+  --playhead-green: #4ade80;
+  --playhead-green-soft: rgba(74, 222, 128, 0.2);
+
   /* Tipografia */
   --font-ui: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', 'Cascadia Code', 'Consolas', monospace;

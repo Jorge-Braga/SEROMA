@@ -186,6 +186,28 @@ export interface MidiVersionGroup {
   items: MidiVersionItem[];
 }
 
+export interface MidiQueryFilter {
+  search?: string | null;
+  folder_prefix?: string | null;
+  bpm_min?: number | null;
+  bpm_max?: number | null;
+  musical_key?: string | null;
+  limit?: number | null;
+  offset?: number | null;
+}
+
+export interface MidiIndexReport {
+  root_path: string;
+  total_found: number;
+  indexed: number;
+}
+
+export interface MidiQueryResult {
+  total_matched: number;
+  total_indexed: number;
+  groups: MidiVersionGroup[];
+}
+
 export type DragOutcome = 'copied' | 'moved' | 'linked' | 'cancelled';
 
 export type FsEntryKind = 'drive' | 'quick_access' | 'pinned_root' | 'directory';

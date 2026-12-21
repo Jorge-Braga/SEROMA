@@ -93,6 +93,9 @@ export function PianoRollCanvas({
     const textPrimary = styles.getPropertyValue('--text-primary').trim() || '#e8ecf2';
     const midiAccent = styles.getPropertyValue('--accent-midi').trim() || '#58b4d1';
     const primaryAccent = styles.getPropertyValue('--accent-primary').trim() || '#e0a44b';
+    const playheadGreen = styles.getPropertyValue('--playhead-green').trim() || '#4ade80';
+    const playheadGreenSoft =
+      styles.getPropertyValue('--playhead-green-soft').trim() || 'rgba(74, 222, 128, 0.2)';
 
     ctx.fillStyle = bgApp;
     ctx.fillRect(0, 0, totalWidth, totalHeight);
@@ -103,9 +106,9 @@ export function PianoRollCanvas({
 
     if (loopEnabled && loopEndTick && loopEndTick > 0) {
       const loopW = (loopEndTick / safePpqn) * PIXELS_PER_BEAT;
-      ctx.fillStyle = 'rgba(88, 180, 209, 0.16)';
+      ctx.fillStyle = playheadGreenSoft;
       ctx.fillRect(KEY_COL_WIDTH, 0, loopW, RULER_HEIGHT);
-      ctx.fillStyle = midiAccent;
+      ctx.fillStyle = playheadGreen;
       ctx.fillRect(KEY_COL_WIDTH, 0, loopW, 2);
     }
 
@@ -166,7 +169,7 @@ export function PianoRollCanvas({
     // Marcador de fim do loop
     if (loopEnabled && loopEndTick && loopEndTick > 0) {
       const loopX = KEY_COL_WIDTH + (loopEndTick / safePpqn) * PIXELS_PER_BEAT;
-      ctx.strokeStyle = midiAccent;
+      ctx.strokeStyle = playheadGreen;
       ctx.lineWidth = 1.5;
       ctx.setLineDash([4, 3]);
       ctx.beginPath();
@@ -176,7 +179,7 @@ export function PianoRollCanvas({
       ctx.setLineDash([]);
     }
 
-    // Notas MIDI (com brilho ao vivo quando a barra passa por elas)
+    // Notas MIDI (com brilho verde de alto contraste ao vivo quando a barra passa por elas)
     const selectedSet = new Set(selectedIds);
     for (const note of notes) {
       if (note.pitch < MIN_PITCH || note.pitch > MAX_PITCH) continue;
@@ -193,37 +196,37 @@ export function PianoRollCanvas({
         playheadTick >= note.start_tick &&
         playheadTick <= note.start_tick + note.duration_ticks;
 
-      ctx.fillStyle = activeNow ? textPrimary : selected ? primaryAccent : midiAccent;
+      ctx.fillStyle = activeNow ? playheadGreen : selected ? primaryAccent : midiAccent;
       ctx.globalAlpha = activeNow || selected ? 1.0 : 0.45 + (note.velocity / 127) * 0.55;
       ctx.fillRect(x, y, w, h);
       ctx.globalAlpha = 1.0;
 
       if (activeNow) {
-        ctx.strokeStyle = primaryAccent;
+        ctx.strokeStyle = textPrimary;
         ctx.lineWidth = 1.2;
         ctx.strokeRect(x, y, w, h);
       }
     }
 
-    // Barra acompanhando (Playhead vertical + cabecote na regua)
+    // Barra verde de alto contraste acompanhando a evolucao das notas (Playhead)
     if (playheadTick !== null && playheadTick >= 0) {
       const px = KEY_COL_WIDTH + (playheadTick / safePpqn) * PIXELS_PER_BEAT;
-      ctx.fillStyle = 'rgba(224, 164, 75, 0.10)';
-      ctx.fillRect(px - 2, RULER_HEIGHT, 4, gridHeight);
+      ctx.fillStyle = playheadGreenSoft;
+      ctx.fillRect(px - 3, RULER_HEIGHT, 6, gridHeight);
 
-      ctx.strokeStyle = primaryAccent;
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = playheadGreen;
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.moveTo(px, 0);
       ctx.lineTo(px, totalHeight);
       ctx.stroke();
 
-      // Cabecote triangular na regua superior
-      ctx.fillStyle = primaryAccent;
+      // Cabecote triangular verde na regua superior
+      ctx.fillStyle = playheadGreen;
       ctx.beginPath();
-      ctx.moveTo(px - 5, 0);
-      ctx.lineTo(px + 5, 0);
-      ctx.lineTo(px, 9);
+      ctx.moveTo(px - 6, 0);
+      ctx.lineTo(px + 6, 0);
+      ctx.lineTo(px, 10);
       ctx.closePath();
       ctx.fill();
     }

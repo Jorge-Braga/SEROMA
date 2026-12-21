@@ -7,7 +7,9 @@ use seroma_core::midi_explorer::editor::{
     SetVelocityTransform, TransposeTransform,
 };
 use seroma_core::midi_explorer::library::{
-    add_midi_root, list_midi_roots, remove_midi_root, scan_midi_paths, scan_midi_paths_shallow,
+    add_midi_root, index_midi_folder, list_midi_roots, query_indexed_midis, remove_midi_root,
+    scan_midi_paths, scan_midi_paths_shallow, upsert_single_midi_file, MidiIndexReport,
+    MidiQueryFilter, MidiQueryResult,
 };
 use seroma_core::midi_explorer::model::InternalInstrument;
 use seroma_core::midi_explorer::synth::{
@@ -413,6 +415,31 @@ async fn midi_browse_folder(
 }
 
 #[tauri::command]
+async fn midi_index_folder(
+    state: State<'_, AppState>,
+    folder_path: String,
+    recursive: bool,
+) -> AppResult<MidiIndexReport> {
+    let storage = Arc::clone(&state.storage);
+    tauri::async_runtime::spawn_blocking(move || {
+        index_midi_folder(&storage, Path::new(&folder_path), recursive)
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Falha ao indexar pasta MIDI: {e}")))?
+}
+
+#[tauri::command]
+async fn midi_query_library(
+    state: State<'_, AppState>,
+    filter: MidiQueryFilter,
+) -> AppResult<MidiQueryResult> {
+    let storage = Arc::clone(&state.storage);
+    tauri::async_runtime::spawn_blocking(move || query_indexed_midis(&storage, &filter))
+        .await
+        .map_err(|e| AppError::Internal(format!("Falha ao consultar biblioteca MIDI: {e}")))?
+}
+
+#[tauri::command]
 fn midi_pin_root(state: State<'_, AppState>, folder_path: String) -> AppResult<()> {
     add_midi_root(&state.storage, Path::new(&folder_path))
 }
@@ -746,6 +773,7 @@ fn midi_save_version(
     if let Some(src) = editor.document().source_path.as_deref() {
         let _ = clear_midi_draft(&state.storage, src);
     }
+    let _ = upsert_single_midi_file(&state.storage, &saved_path);
 
     Ok((saved_path.to_string_lossy().to_string(), editor.snapshot()))
 }
@@ -832,6 +860,8 @@ pub fn run() {
             midi_explorer_get_status,
             midi_scan_folder,
             midi_browse_folder,
+            midi_index_folder,
+            midi_query_library,
             midi_pin_root,
             midi_unpin_root,
             midi_list_roots,

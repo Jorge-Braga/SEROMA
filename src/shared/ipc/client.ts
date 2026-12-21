@@ -8,6 +8,9 @@ import {
   FsEntry,
   InternalInstrument,
   MidiEditorSnapshot,
+  MidiIndexReport,
+  MidiQueryFilter,
+  MidiQueryResult,
   MidiVersionGroup,
   ModuleStatus,
   QuantizeGrid,
@@ -252,6 +255,20 @@ export const ipcClient = {
   async browseMidiFolder(folderPath: string, recursive = false): Promise<MidiVersionGroup[]> {
     if (!isTauriRuntime()) return [];
     return invoke<MidiVersionGroup[]>('midi_browse_folder', { folderPath, recursive });
+  },
+
+  async indexMidiFolder(folderPath: string, recursive = true): Promise<MidiIndexReport> {
+    if (!isTauriRuntime()) {
+      return { root_path: folderPath, total_found: 0, indexed: 0 };
+    }
+    return invoke<MidiIndexReport>('midi_index_folder', { folderPath, recursive });
+  },
+
+  async queryMidiLibrary(filter: MidiQueryFilter): Promise<MidiQueryResult> {
+    if (!isTauriRuntime()) {
+      return { total_matched: 0, total_indexed: 0, groups: [] };
+    }
+    return invoke<MidiQueryResult>('midi_query_library', { filter });
   },
 
   async listMidiRoots(): Promise<string[]> {

@@ -26,7 +26,6 @@ import {
   MidiDocument,
   MidiEditorSnapshot,
   MidiVersionGroup,
-  MidiVersionItem,
   QuantizeGrid,
 } from '../../shared/ipc/types';
 import { useSessionStore } from '../../shared/state/useSessionStore';
@@ -62,44 +61,7 @@ const KEY_GRID_OPTIONS = [
   'F#m', 'Gm', 'G#m', 'Am', 'A#m', 'Bm',
 ];
 
-const ENHARMONIC_MAP: Record<string, string> = {
-  'c#': 'db',
-  db: 'c#',
-  'd#': 'eb',
-  eb: 'd#',
-  'f#': 'gb',
-  gb: 'f#',
-  'g#': 'ab',
-  ab: 'g#',
-  'a#': 'bb',
-  bb: 'a#',
-};
-
 const PAGE_SIZE = 200;
-
-function normalizeKeyForMatch(raw: string): string {
-  const clean = raw.trim().replace(/\s+/g, '').toLowerCase();
-  if (clean.endsWith('minor')) return `${clean.slice(0, -5)}m`;
-  if (clean.endsWith('min')) return `${clean.slice(0, -3)}m`;
-  if (clean.endsWith('major')) return clean.slice(0, -5);
-  if (clean.endsWith('maj')) return clean.slice(0, -3);
-  return clean;
-}
-
-function keysMatch(itemKey: string | null | undefined, filterKey: string): boolean {
-  if (!itemKey) return false;
-  const normItem = normalizeKeyForMatch(itemKey);
-  const normFilter = normalizeKeyForMatch(filterKey);
-  if (normItem === normFilter) return true;
-
-  const itemMinor = normItem.endsWith('m');
-  const filterMinor = normFilter.endsWith('m');
-  if (itemMinor !== filterMinor) return false;
-
-  const itemRoot = itemMinor ? normItem.slice(0, -1) : normItem;
-  const filterRoot = filterMinor ? normFilter.slice(0, -1) : normFilter;
-  return ENHARMONIC_MAP[filterRoot] === itemRoot;
-}
 
 function computeDocumentTotalTicks(doc: MidiDocument | undefined): number {
   if (!doc) return 0;
@@ -131,14 +93,19 @@ export function MidiExplorerView() {
   const [pinnedRoots, setPinnedRoots] = useState<string[]>([]);
   const [quickPathInput, setQuickPathInput] = useState('');
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
-  const [loadingFolder, setLoadingFolder] = useState(false);
+  const [indexingFolder, setIndexingFolder] = useState(false);
+  const [loadingQuery, setLoadingQuery] = useState(false);
+
   const [groups, setGroups] = useState<MidiVersionGroup[]>([]);
+  const [totalMatched, setTotalMatched] = useState(0);
+  const [totalIndexed, setTotalIndexed] = useState(0);
+  const [loadedCount, setLoadedCount] = useState(0);
+
   const [midiSearch, setMidiSearch] = useState('');
   const [midiBpmMin, setMidiBpmMin] = useState('');
   const [midiBpmMax, setMidiBpmMax] = useState('');
   const [midiKeyFilter, setMidiKeyFilter] = useState('');
   const [midiFiltersOpen, setMidiFiltersOpen] = useState(true);
-  const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
   const [listWidth, setListWidth] = useState(290);
   const [expandedRoots, setExpandedRoots] = useState<Record<string, boolean>>({});
   const [snapshot, setSnapshot] = useState<MidiEditorSnapshot | null>(null);
@@ -150,6 +117,10 @@ export function MidiExplorerView() {
   const [playheadTick, setPlayheadTick] = useState<number | null>(null);
 
   const playSyncRef = useRef<{ ratio: number; ts: number }>({ ratio: 0, ts: 0 });
+  const isPlayingRef = useRef(false);
+  const loopEnabledRef = useRef(true);
+  isPlayingRef.current = isPlaying;
+  loopEnabledRef.current = loopEnabled;
 
   const activeTrack = snapshot?.document.tracks[snapshot.active_track_index] ?? null;
 
@@ -181,23 +152,95 @@ export function MidiExplorerView() {
     void refreshRoots();
   }, [refreshRoots]);
 
+  const queryMidiDb = useCallback(
+    async (offset = 0, append = false, folderOverride?: string | null) => {
+      const folderToQuery = folderOverride !== undefined ? folderOverride : selectedFolder;
+      const parsedMin = midiBpmMin.trim() ? Number(midiBpmMin) : null;
+      const parsedMax = midiBpmMax.trim() ? Number(midiBpmMax) : null;
+
+      setLoadingQuery(true);
+      try {
+        const res = await ipcClient.queryMidiLibrary({
+          search: midiSearch.trim() || null,
+          folder_prefix: folderToQuery,
+          bpm_min: parsedMin !== null && !Number.isNaN(parsedMin) ? parsedMin : null,
+          bpm_max: parsedMax !== null && !Number.isNaN(parsedMax) ? parsedMax : null,
+          musical_key: midiKeyFilter || null,
+          limit: PAGE_SIZE,
+          offset,
+        });
+        setTotalMatched(res.total_matched);
+        setTotalIndexed(res.total_indexed);
+        if (append) {
+          setGroups((prev) => [...prev, ...res.groups]);
+          setLoadedCount((prev) => prev + res.groups.reduce((acc, g) => acc + g.items.length, 0));
+        } else {
+          setGroups(res.groups);
+          setLoadedCount(res.groups.reduce((acc, g) => acc + g.items.length, 0));
+        }
+        return res;
+      } catch (err) {
+        showToast({ message: String(err), tone: 'error' });
+        return null;
+      } finally {
+        setLoadingQuery(false);
+      }
+    },
+    [midiBpmMax, midiBpmMin, midiKeyFilter, midiSearch, selectedFolder, showToast],
+  );
+
+  // Re-consulta instantanea no SQLite ao mudar busca, BPM, Tom ou pasta selecionada
+  useEffect(() => {
+    void queryMidiDb(0, false);
+  }, [queryMidiDb]);
+
+  // Seleciona pasta: usa o indice SQLite imediatamente; se ainda nao foi indexada, indexa 1x (rasa)
   const handleSelectFolder = useCallback(
     async (folderPath: string, recursive = false) => {
       const cleaned = folderPath.trim().replace(/^"(.*)"$/, '$1');
       if (!cleaned) return;
       setSelectedFolder(cleaned);
-      setVisibleLimit(PAGE_SIZE);
-      setLoadingFolder(true);
-      try {
-        const loaded = await ipcClient.browseMidiFolder(cleaned, recursive);
-        setGroups(loaded);
-      } catch (err) {
-        showToast({ message: String(err), tone: 'error' });
-      } finally {
-        setLoadingFolder(false);
+
+      if (recursive) {
+        setIndexingFolder(true);
+        try {
+          const report = await ipcClient.indexMidiFolder(cleaned, true);
+          await refreshRoots();
+          showToast({
+            message: `Biblioteca MIDI indexada no SQLite: ${report.total_found} arquivo(s) (novos/atualizados: ${report.indexed}). Próximas buscas serão instantâneas.`,
+            tone: 'ok',
+          });
+          await queryMidiDb(0, false, cleaned);
+        } catch (err) {
+          showToast({ message: String(err), tone: 'error' });
+        } finally {
+          setIndexingFolder(false);
+        }
+        return;
       }
+
+      // Verifica primeiro se ja existe no SQLite (instantaneo!)
+      const existing = await ipcClient
+        .queryMidiLibrary({
+          folder_prefix: cleaned,
+          limit: 1,
+          offset: 0,
+        })
+        .catch(() => null);
+
+      if (existing && existing.total_matched === 0) {
+        setIndexingFolder(true);
+        try {
+          await ipcClient.indexMidiFolder(cleaned, false);
+        } catch (err) {
+          showToast({ message: String(err), tone: 'error' });
+        } finally {
+          setIndexingFolder(false);
+        }
+      }
+      await queryMidiDb(0, false, cleaned);
     },
-    [showToast],
+    [queryMidiDb, refreshRoots, showToast],
   );
 
   const handleQuickJumpPath = async (event: React.FormEvent) => {
@@ -209,7 +252,7 @@ export function MidiExplorerView() {
       await ipcClient.pinMidiRoot(cleaned);
       await refreshRoots();
     } catch {
-      // segue para navegar mesmo se nao fixar
+      // segue para abrir mesmo se nao fixar
     }
     await handleSelectFolder(cleaned, false);
   };
@@ -222,27 +265,29 @@ export function MidiExplorerView() {
         message: `Nova versão salva sem alterar o original: ${savedPath}`,
         tone: 'ok',
       });
-      if (selectedFolder) {
-        const refreshed = await ipcClient.browseMidiFolder(selectedFolder, false);
-        setGroups(refreshed);
-      }
+      await queryMidiDb(0, false);
     } catch (err) {
       showToast({ message: String(err), tone: 'error' });
     }
-  }, [selectedFolder, showToast]);
+  }, [queryMidiDb, showToast]);
 
   const startPlayback = useCallback(
-    async (withLoop: boolean) => {
+    async (withLoop: boolean, resumeRatio?: number) => {
       try {
         await ipcClient.playMidi(withLoop);
-        playSyncRef.current = { ratio: 0, ts: performance.now() };
-        setPlayheadTick(0);
+        const startRatio =
+          resumeRatio !== undefined ? Math.max(0, Math.min(0.99, resumeRatio)) : 0;
+        if (startRatio > 0) {
+          await ipcClient.seekMidi(startRatio).catch(() => {});
+        }
+        playSyncRef.current = { ratio: startRatio, ts: performance.now() };
+        setPlayheadTick(startRatio * Math.max(1, playbackSpanTicks));
         setIsPlaying(true);
       } catch (err) {
         showToast({ message: String(err), tone: 'error' });
       }
     },
-    [showToast],
+    [playbackSpanTicks, showToast],
   );
 
   const stopPlayback = useCallback(async () => {
@@ -254,6 +299,24 @@ export function MidiExplorerView() {
     setIsPlaying(false);
     setPlayheadTick(null);
   }, []);
+
+  // Aplica qualquer edicao mantendo o loop tocando ao vivo na posicao atual (para testar edicoes!)
+  const applyLiveEdit = useCallback(
+    async (mutation: Promise<MidiEditorSnapshot>) => {
+      try {
+        const nextSnap = await mutation;
+        setSnapshot(nextSnap);
+        if (isPlayingRef.current) {
+          const metrics = await ipcClient.getAudioMetrics().catch(() => null);
+          const resumeRatio = metrics?.position_ratio ?? playSyncRef.current.ratio;
+          await startPlayback(loopEnabledRef.current, resumeRatio);
+        }
+      } catch (err) {
+        showToast({ message: String(err), tone: 'error' });
+      }
+    },
+    [showToast, startPlayback],
+  );
 
   const handleTogglePlay = useCallback(() => {
     if (!snapshot) return;
@@ -268,8 +331,7 @@ export function MidiExplorerView() {
     const next = !loopEnabled;
     setLoopEnabled(next);
     if (isPlaying && snapshot) {
-      // Re-renderiza com comprimento alinhado ao compasso para o groove voltar no tempo 1
-      void startPlayback(next);
+      void startPlayback(next, playSyncRef.current.ratio);
     } else {
       void ipcClient.setMidiLoop(next).catch(() => {});
     }
@@ -294,8 +356,8 @@ export function MidiExplorerView() {
         const snap = await ipcClient.openMidiFile(path);
         setSnapshot(snap);
         setSelectedNoteIds([]);
-        if (isPlaying) {
-          await startPlayback(loopEnabled);
+        if (isPlayingRef.current) {
+          await startPlayback(loopEnabledRef.current, 0);
         } else {
           setPlayheadTick(null);
         }
@@ -303,10 +365,10 @@ export function MidiExplorerView() {
         showToast({ message: String(err), tone: 'error' });
       }
     },
-    [isPlaying, loopEnabled, showToast, startPlayback],
+    [showToast, startPlayback],
   );
 
-  // Animacao fluida a 60fps da barra acompanhando + sincronia real com AudioEngine
+  // Animacao fluida a 60fps da linha verde acompanhando + sincronia real com AudioEngine
   useEffect(() => {
     if (!isPlaying || !snapshot || playbackSpanTicks <= 0) return;
     const doc = snapshot.document;
@@ -336,7 +398,7 @@ export function MidiExplorerView() {
 
     const pollInterval = window.setInterval(() => {
       void pollMetrics();
-    }, 65);
+    }, 60);
 
     const step = (now: number) => {
       if (cancelled) return;
@@ -359,42 +421,9 @@ export function MidiExplorerView() {
     };
   }, [isPlaying, loopEnabled, playbackSpanTicks, snapshot]);
 
-  const itemMatchesFilters = useCallback(
-    (item: MidiVersionItem) => {
-      const q = midiSearch.trim().toLowerCase();
-      if (q && !item.file_name.toLowerCase().includes(q) && !item.root_name.toLowerCase().includes(q)) {
-        return false;
-      }
-      const parsedMin = midiBpmMin.trim() ? Number(midiBpmMin) : null;
-      const parsedMax = midiBpmMax.trim() ? Number(midiBpmMax) : null;
-      if (parsedMin !== null && !Number.isNaN(parsedMin)) {
-        if (item.bpm == null || item.bpm < parsedMin) return false;
-      }
-      if (parsedMax !== null && !Number.isNaN(parsedMax)) {
-        if (item.bpm == null || item.bpm > parsedMax) return false;
-      }
-      if (midiKeyFilter && !keysMatch(item.musical_key, midiKeyFilter)) {
-        return false;
-      }
-      return true;
-    },
-    [midiBpmMax, midiBpmMin, midiKeyFilter, midiSearch],
-  );
-
-  const filteredGroups = useMemo(() => {
-    return groups
-      .map((g) => ({
-        ...g,
-        items: g.items.filter(itemMatchesFilters),
-      }))
-      .filter((g) => g.items.length > 0);
-  }, [groups, itemMatchesFilters]);
-
-  const flatItems = useMemo(() => {
-    return groups.flatMap((g) => g.items).filter(itemMatchesFilters);
-  }, [groups, itemMatchesFilters]);
-
+  const flatItems = useMemo(() => groups.flatMap((g) => g.items), [groups]);
   const activeFilterCount = [midiBpmMin || midiBpmMax, midiKeyFilter].filter(Boolean).length;
+  const hasMoreItems = loadedCount < totalMatched;
 
   // Atalhos Espaco / Ctrl+Z / Ctrl+Y / Ctrl+S / Delete e setas ↑/↓ na lista de MIDIs
   useEffect(() => {
@@ -427,10 +456,10 @@ export function MidiExplorerView() {
 
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
         event.preventDefault();
-        void ipcClient.undoMidi().then(setSnapshot);
+        void applyLiveEdit(ipcClient.undoMidi());
       } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y') {
         event.preventDefault();
-        void ipcClient.redoMidi().then(setSnapshot);
+        void applyLiveEdit(ipcClient.redoMidi());
       } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault();
         void handleSaveVersion();
@@ -440,18 +469,16 @@ export function MidiExplorerView() {
         activeTrack
       ) {
         event.preventDefault();
-        void ipcClient
-          .deleteMidiNotes(activeTrack.index, selectedNoteIds)
-          .then((next) => {
-            setSnapshot(next);
-            setSelectedNoteIds([]);
-          });
+        void applyLiveEdit(ipcClient.deleteMidiNotes(activeTrack.index, selectedNoteIds)).then(
+          () => setSelectedNoteIds([]),
+        );
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     activeTrack,
+    applyLiveEdit,
     flatItems,
     handleOpenMidi,
     handleSaveVersion,
@@ -494,6 +521,20 @@ export function MidiExplorerView() {
           </IconButton>
         </form>
 
+        <button
+          type="button"
+          className="seroma-nav-item"
+          data-active={selectedFolder === null}
+          onClick={() => setSelectedFolder(null)}
+        >
+          <span className="seroma-truncate">{t.allIndexed}</span>
+          {totalIndexed > 0 ? (
+            <Badge tone="midi" mono>
+              {totalIndexed.toLocaleString()}
+            </Badge>
+          ) : null}
+        </button>
+
         <FileSystemTree
           pinnedRoots={pinnedRoots}
           selectedPath={selectedFolder}
@@ -510,23 +551,18 @@ export function MidiExplorerView() {
     </section>
   );
 
-  const visibleGroups = filteredGroups.slice(0, visibleLimit);
-  const visibleFlat = flatItems.slice(0, visibleLimit);
-  const hasMoreItems = groupVersions
-    ? filteredGroups.length > visibleLimit
-    : flatItems.length > visibleLimit;
-
   const midiListPane = (
     <section className="seroma-panel seroma-midi-list-pane" aria-label="Lista de arquivos MIDI">
       <Toolbar
-        title={`${t.midiFiles} (${flatItems.length})`}
+        title={`${t.midiFiles} (${totalMatched.toLocaleString()})`}
         right={
           <>
             {selectedFolder ? (
               <IconButton
                 variant="midi"
+                disabled={indexingFolder}
                 onClick={() => void handleSelectFolder(selectedFolder, true)}
-                title={t.searchSubfolders}
+                title={`${t.indexSubfolders} (salva no SQLite)`}
               >
                 <FolderSearch size={13} />
               </IconButton>
@@ -550,14 +586,11 @@ export function MidiExplorerView() {
           className="seroma-input"
           placeholder={t.searchMidiPlaceholder}
           value={midiSearch}
-          onChange={(e) => {
-            setMidiSearch(e.target.value);
-            setVisibleLimit(PAGE_SIZE);
-          }}
+          onChange={(e) => setMidiSearch(e.target.value)}
         />
       </div>
 
-      {/* Filtros rapidos de BPM e 24 Tons direto na lista de MIDIs */}
+      {/* Filtros rapidos de BPM e 24 Tons consultando direto no SQLite */}
       <div className="seroma-midi-filters-wrap">
         <div className="seroma-collapsible-head">
           <button
@@ -584,7 +617,6 @@ export function MidiExplorerView() {
                 setMidiBpmMin('');
                 setMidiBpmMax('');
                 setMidiKeyFilter('');
-                setVisibleLimit(PAGE_SIZE);
               }}
             >
               {t.clearFilters}
@@ -605,10 +637,7 @@ export function MidiExplorerView() {
                   placeholder={t.bpmMin}
                   aria-label={`MIDI BPM ${t.bpmMin}`}
                   value={midiBpmMin}
-                  onChange={(e) => {
-                    setMidiBpmMin(e.target.value);
-                    setVisibleLimit(PAGE_SIZE);
-                  }}
+                  onChange={(e) => setMidiBpmMin(e.target.value)}
                 />
                 <span className="seroma-muted">–</span>
                 <input
@@ -619,10 +648,7 @@ export function MidiExplorerView() {
                   placeholder={t.bpmMax}
                   aria-label={`MIDI BPM ${t.bpmMax}`}
                   value={midiBpmMax}
-                  onChange={(e) => {
-                    setMidiBpmMax(e.target.value);
-                    setVisibleLimit(PAGE_SIZE);
-                  }}
+                  onChange={(e) => setMidiBpmMax(e.target.value)}
                 />
               </div>
             </div>
@@ -639,10 +665,7 @@ export function MidiExplorerView() {
                       className="seroma-key-btn seroma-key-btn-midi mono"
                       data-active={active}
                       aria-pressed={active}
-                      onClick={() => {
-                        setMidiKeyFilter(active ? '' : k);
-                        setVisibleLimit(PAGE_SIZE);
-                      }}
+                      onClick={() => setMidiKeyFilter(active ? '' : k)}
                     >
                       {k}
                     </button>
@@ -655,27 +678,29 @@ export function MidiExplorerView() {
       </div>
 
       <div className="seroma-midi-list-scroll">
-        {loadingFolder ? (
+        {indexingFolder ? (
+          <div className="seroma-tree-loading">{t.indexing}</div>
+        ) : loadingQuery && groups.length === 0 ? (
           <div className="seroma-tree-loading">{t.loading}</div>
         ) : groups.length === 0 ? (
           <div className="seroma-midi-empty-list">
             <div className="seroma-tree-loading">
-              {selectedFolder ? t.noDirectSamplesTitle : t.midiSelectFolderHint}
+              {selectedFolder
+                ? activeFilterCount > 0 || midiSearch
+                  ? `0 ${t.midiFiles}`
+                  : t.noDirectSamplesTitle
+                : t.midiSelectFolderHint}
             </div>
-            {selectedFolder ? (
+            {selectedFolder && !midiSearch && activeFilterCount === 0 ? (
               <IconButton
                 variant="midi"
+                disabled={indexingFolder}
                 onClick={() => void handleSelectFolder(selectedFolder, true)}
-                label={t.searchSubfolders}
+                label={t.indexSubfolders}
               >
                 <FolderSearch size={13} />
               </IconButton>
-            ) : null}
-          </div>
-        ) : flatItems.length === 0 ? (
-          <div className="seroma-midi-empty-list">
-            <div className="seroma-tree-loading">0 {t.midiFiles}</div>
-            {activeFilterCount > 0 ? (
+            ) : activeFilterCount > 0 ? (
               <button
                 type="button"
                 className="seroma-text-link"
@@ -691,8 +716,9 @@ export function MidiExplorerView() {
           </div>
         ) : groupVersions ? (
           <>
-            {visibleGroups.map((grp) => {
+            {groups.map((grp) => {
               const primary = grp.items[0];
+              if (!primary) return null;
               const expanded = !!expandedRoots[grp.primary_path];
               return (
                 <div key={grp.primary_path} className="seroma-midi-group">
@@ -749,15 +775,16 @@ export function MidiExplorerView() {
               <button
                 type="button"
                 className="seroma-load-more-btn"
-                onClick={() => setVisibleLimit((n) => n + PAGE_SIZE)}
+                disabled={loadingQuery}
+                onClick={() => void queryMidiDb(loadedCount, true)}
               >
-                {t.loadMore} (+{Math.min(PAGE_SIZE, filteredGroups.length - visibleLimit)})
+                {t.loadMore} (+{Math.min(PAGE_SIZE, totalMatched - loadedCount)})
               </button>
             ) : null}
           </>
         ) : (
           <>
-            {visibleFlat.map((item) => (
+            {flatItems.map((item) => (
               <button
                 key={item.path}
                 type="button"
@@ -781,9 +808,10 @@ export function MidiExplorerView() {
               <button
                 type="button"
                 className="seroma-load-more-btn"
-                onClick={() => setVisibleLimit((n) => n + PAGE_SIZE)}
+                disabled={loadingQuery}
+                onClick={() => void queryMidiDb(loadedCount, true)}
               >
-                {t.loadMore} (+{Math.min(PAGE_SIZE, flatItems.length - visibleLimit)})
+                {t.loadMore} (+{Math.min(PAGE_SIZE, totalMatched - loadedCount)})
               </button>
             ) : null}
           </>
@@ -828,13 +856,13 @@ export function MidiExplorerView() {
               disabled={!snapshot}
               title="Transpor -1 semitom"
               onClick={() =>
-                void ipcClient
-                  .transposeMidi(
+                void applyLiveEdit(
+                  ipcClient.transposeMidi(
                     activeTrack?.index ?? null,
                     selectedNoteIds.length ? selectedNoteIds : null,
                     -1,
-                  )
-                  .then(setSnapshot)
+                  ),
+                )
               }
               label="-1st"
             >
@@ -844,13 +872,13 @@ export function MidiExplorerView() {
               disabled={!snapshot}
               title="Transpor +1 semitom"
               onClick={() =>
-                void ipcClient
-                  .transposeMidi(
+                void applyLiveEdit(
+                  ipcClient.transposeMidi(
                     activeTrack?.index ?? null,
                     selectedNoteIds.length ? selectedNoteIds : null,
                     1,
-                  )
-                  .then(setSnapshot)
+                  ),
+                )
               }
               label="+1st"
             >
@@ -872,14 +900,14 @@ export function MidiExplorerView() {
             <IconButton
               disabled={!snapshot}
               onClick={() =>
-                void ipcClient
-                  .quantizeMidi(
+                void applyLiveEdit(
+                  ipcClient.quantizeMidi(
                     activeTrack?.index ?? null,
                     selectedNoteIds.length ? selectedNoteIds : null,
                     quantizeGrid,
                     1.0,
-                  )
-                  .then(setSnapshot)
+                  ),
+                )
               }
               label={t.quantize}
             />
@@ -890,14 +918,14 @@ export function MidiExplorerView() {
             <IconButton
               disabled={!snapshot?.can_undo}
               title={t.undo}
-              onClick={() => void ipcClient.undoMidi().then(setSnapshot)}
+              onClick={() => void applyLiveEdit(ipcClient.undoMidi())}
             >
               <Undo2 size={14} />
             </IconButton>
             <IconButton
               disabled={!snapshot?.can_redo}
               title={t.redo}
-              onClick={() => void ipcClient.redoMidi().then(setSnapshot)}
+              onClick={() => void applyLiveEdit(ipcClient.redoMidi())}
             >
               <Redo2 size={14} />
             </IconButton>
@@ -959,12 +987,12 @@ export function MidiExplorerView() {
                   value={track.instrument}
                   aria-label={`Instrumento da pista ${track.name}`}
                   onChange={(e) =>
-                    void ipcClient
-                      .setMidiTrackInstrument(
+                    void applyLiveEdit(
+                      ipcClient.setMidiTrackInstrument(
                         track.index,
                         e.target.value as InternalInstrument,
-                      )
-                      .then(setSnapshot)
+                      ),
+                    )
                   }
                 >
                   {INSTRUMENTS.map((inst) => (
@@ -975,13 +1003,13 @@ export function MidiExplorerView() {
                 </select>
                 <IconButton
                   active={track.muted}
-                  onClick={() => void ipcClient.toggleMidiMute(track.index).then(setSnapshot)}
+                  onClick={() => void applyLiveEdit(ipcClient.toggleMidiMute(track.index))}
                   label="M"
                 />
                 <IconButton
                   variant="midi"
                   active={track.solo}
-                  onClick={() => void ipcClient.toggleMidiSolo(track.index).then(setSnapshot)}
+                  onClick={() => void applyLiveEdit(ipcClient.toggleMidiSolo(track.index))}
                   label="S"
                 />
               </div>
@@ -1000,21 +1028,18 @@ export function MidiExplorerView() {
                     onChange={(e) => {
                       const v = Number(e.target.value);
                       setVelocityValue(v);
-                      void ipcClient
-                        .setMidiVelocity(activeTrack.index, selectedNoteIds, v)
-                        .then(setSnapshot);
+                      void applyLiveEdit(
+                        ipcClient.setMidiVelocity(activeTrack.index, selectedNoteIds, v),
+                      );
                     }}
                   />
                 </label>
                 <IconButton
                   title="Remover selecionadas"
                   onClick={() =>
-                    void ipcClient
-                      .deleteMidiNotes(activeTrack.index, selectedNoteIds)
-                      .then((s) => {
-                        setSnapshot(s);
-                        setSelectedNoteIds([]);
-                      })
+                    void applyLiveEdit(
+                      ipcClient.deleteMidiNotes(activeTrack.index, selectedNoteIds),
+                    ).then(() => setSelectedNoteIds([]))
                   }
                 >
                   <Trash2 size={13} />
@@ -1034,15 +1059,15 @@ export function MidiExplorerView() {
             loopEndTick={loopEndTick}
             onSelectNotes={setSelectedNoteIds}
             onAddNote={(pitch, startTick) =>
-              void ipcClient
-                .addMidiNote(
+              void applyLiveEdit(
+                ipcClient.addMidiNote(
                   activeTrack.index,
                   pitch,
                   startTick,
                   Math.max(60, Math.round(snapshot.document.ppqn / 2)),
                   velocityValue,
-                )
-                .then(setSnapshot)
+                ),
+              )
             }
             onPreviewPitch={(pitch) =>
               void ipcClient.previewMidiNote(pitch, velocityValue, activeTrack.instrument)

@@ -145,6 +145,58 @@ pub fn normalize_key_label(raw: &str) -> String {
     }
 }
 
+/// Retorna todas as variantes equivalentes de uma tonalidade (incluindo enarmonicos),
+/// em minusculas sem espacos, para matching exato no SQLite.
+pub fn key_match_variants(raw: &str) -> Vec<String> {
+    let cleaned = raw.trim().replace(' ', "").to_ascii_lowercase();
+    let (root, is_minor) = if let Some(r) = cleaned.strip_suffix("min") {
+        (r.to_string(), true)
+    } else if let Some(r) = cleaned.strip_suffix("minor") {
+        (r.to_string(), true)
+    } else if let Some(r) = cleaned.strip_suffix('m') {
+        (r.to_string(), true)
+    } else if let Some(r) = cleaned.strip_suffix("maj") {
+        (r.to_string(), false)
+    } else if let Some(r) = cleaned.strip_suffix("major") {
+        (r.to_string(), false)
+    } else {
+        (cleaned.clone(), false)
+    };
+
+    let enharmonic = match root.as_str() {
+        "c#" => Some("db"),
+        "db" => Some("c#"),
+        "d#" => Some("eb"),
+        "eb" => Some("d#"),
+        "f#" => Some("gb"),
+        "gb" => Some("f#"),
+        "g#" => Some("ab"),
+        "ab" => Some("g#"),
+        "a#" => Some("bb"),
+        "bb" => Some("a#"),
+        _ => None,
+    };
+
+    let mut out = Vec::new();
+    let mut push_root = |r: &str| {
+        if is_minor {
+            out.push(format!("{r}m"));
+            out.push(format!("{r}min"));
+            out.push(format!("{r}minor"));
+        } else {
+            out.push(r.to_string());
+            out.push(format!("{r}maj"));
+            out.push(format!("{r}major"));
+        }
+    };
+
+    push_root(&root);
+    if let Some(alt) = enharmonic {
+        push_root(alt);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

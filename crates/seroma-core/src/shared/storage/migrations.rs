@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 use crate::shared::error::AppResult;
 
-pub const LATEST_SCHEMA_VERSION: i64 = 4;
+pub const LATEST_SCHEMA_VERSION: i64 = 5;
 
 pub fn run_migrations(conn: &mut Connection) -> AppResult<i64> {
     conn.execute_batch(
@@ -313,6 +313,80 @@ pub fn run_migrations(conn: &mut Connection) -> AppResult<i64> {
         tx.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (4, datetime('now'))",
             [],
+        )?;
+        tx.commit()?;
+    }
+
+    if current < 5 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(
+            "
+            CREATE TABLE IF NOT EXISTS midi_files (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                path TEXT NOT NULL UNIQUE,
+                folder TEXT NOT NULL,
+                file_name TEXT NOT NULL,
+                root_name TEXT NOT NULL,
+                bpm REAL NULL,
+                musical_key TEXT NULL,
+                mtime_secs INTEGER NOT NULL DEFAULT 0,
+                indexed_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_midi_files_folder ON midi_files(folder);
+            CREATE INDEX IF NOT EXISTS idx_midi_files_bpm ON midi_files(bpm);
+            CREATE INDEX IF NOT EXISTS idx_midi_files_key ON midi_files(musical_key);
+
+            CREATE VIRTUAL TABLE IF NOT EXISTS midi_files_fts USING fts5(
+                file_name,
+                folder,
+                musical_key,
+                content='midi_files',
+                content_rowid='id'
+            );
+
+            CREATE TRIGGER IF NOT EXISTS midi_files_ai AFTER INSERT ON midi_files BEGIN
+                INSERT INTO midi_files_fts(rowid, file_name, folder, musical_key)
+                VALUES (
+                    new.id,
+                    new.file_name,
+                    new.folder,
+                    COALESCE(new.musical_key, '')
+                );
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS midi_files_ad AFTER DELETE ON midi_files BEGIN
+                INSERT INTO midi_files_fts(midi_files_fts, rowid, file_name, folder, musical_key)
+                VALUES (
+                    'delete',
+                    old.id,
+                    old.file_name,
+                    old.folder,
+                    COALESCE(old.musical_key, '')
+                );
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS midi_files_au AFTER UPDATE ON midi_files BEGIN
+                INSERT INTO midi_files_fts(midi_files_fts, rowid, file_name, folder, musical_key)
+                VALUES (
+                    'delete',
+                    old.id,
+                    old.file_name,
+                    old.folder,
+                    COALESCE(old.musical_key, '')
+                );
+                INSERT INTO midi_files_fts(rowid, file_name, folder, musical_key)
+                VALUES (
+                    new.id,
+                    new.file_name,
+                    new.folder,
+                    COALESCE(new.musical_key, '')
+                );
+            END;
+
+            INSERT INTO schema_migrations (version, applied_at)
+            VALUES (5, datetime('now'));
+            ",
         )?;
         tx.commit()?;
     }
