@@ -1,1 +1,2 @@
-//! Stub inicial da Etapa 0 para ponte com o sistema operacional.
+pub mod drag_drop;
+pub mod temp_manager;
