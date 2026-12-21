@@ -121,30 +121,113 @@ pub fn decode_audio_file(path: &Path) -> AppResult<DecodedAudio> {
 }
 
 fn decode_compressed_fallback(format: AudioFormat, bytes: &[u8]) -> AppResult<DecodedAudio> {
-    // Valida assinatura do container para garantir diagnostico claro.
-    // O ponto de extensao para Symphonia (MIT/MPL2 permissiva) conecta-se aqui
-    // assim que a crate estiver disponivel na compilacao online.
-    let valid_magic = match format {
-        AudioFormat::Flac => bytes.starts_with(b"fLaC"),
-        AudioFormat::Ogg => bytes.starts_with(b"OggS"),
-        AudioFormat::Mp3 => {
-            bytes.starts_with(b"ID3")
-                || (bytes.len() >= 2 && bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0)
-        }
-        _ => false,
-    };
+    use std::io::Cursor;
+    use symphonia::core::audio::SampleBuffer;
+    use symphonia::core::codecs::{DecoderOptions, CODEC_TYPE_NULL};
+    use symphonia::core::errors::Error as SymphoniaError;
+    use symphonia::core::formats::FormatOptions;
+    use symphonia::core::io::MediaSourceStream;
+    use symphonia::core::meta::MetadataOptions;
+    use symphonia::core::probe::Hint;
 
-    if !valid_magic {
-        return Err(AppError::Audio(format!(
-            "Cabecalho {} invalido ou arquivo corrompido",
-            format.label()
-        )));
+    let mut hint = Hint::new();
+    hint.with_extension(match format {
+        AudioFormat::Flac => "flac",
+        AudioFormat::Mp3 => "mp3",
+        AudioFormat::Ogg => "ogg",
+        AudioFormat::Wav => "wav",
+        AudioFormat::Aiff => "aiff",
+    });
+
+    let mss = MediaSourceStream::new(Box::new(Cursor::new(bytes.to_vec())), Default::default());
+    let probed = symphonia::default::get_probe()
+        .format(
+            &hint,
+            mss,
+            &FormatOptions::default(),
+            &MetadataOptions::default(),
+        )
+        .map_err(|e| AppError::Audio(format!("Falha ao abrir {}: {e}", format.label())))?;
+
+    let mut format_reader = probed.format;
+    let track = format_reader
+        .tracks()
+        .iter()
+        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+        .ok_or_else(|| AppError::Audio(format!("Nenhuma pista de audio em {}", format.label())))?;
+
+    let track_id = track.id;
+    let mut sample_rate = track.codec_params.sample_rate.unwrap_or(44_100);
+    let mut channels = track
+        .codec_params
+        .channels
+        .map(|c| c.count() as u16)
+        .unwrap_or(2);
+
+    let mut decoder = symphonia::default::get_codecs()
+        .make(&track.codec_params, &DecoderOptions::default())
+        .map_err(|e| AppError::Audio(format!("Codec {} indisponivel: {e}", format.label())))?;
+
+    let mut samples: Vec<f32> = Vec::new();
+    let mut sample_buf: Option<SampleBuffer<f32>> = None;
+
+    loop {
+        let packet = match format_reader.next_packet() {
+            Ok(pkt) => pkt,
+            Err(SymphoniaError::IoError(err))
+                if err.kind() == std::io::ErrorKind::UnexpectedEof =>
+            {
+                break;
+            }
+            Err(SymphoniaError::ResetRequired) => break,
+            Err(err) => {
+                return Err(AppError::Audio(format!(
+                    "Erro lendo pacote {}: {err}",
+                    format.label()
+                )));
+            }
+        };
+
+        if packet.track_id() != track_id {
+            continue;
+        }
+
+        match decoder.decode(&packet) {
+            Ok(decoded) => {
+                let spec = *decoded.spec();
+                sample_rate = spec.rate;
+                channels = spec.channels.count() as u16;
+                let buf = sample_buf
+                    .get_or_insert_with(|| SampleBuffer::<f32>::new(decoded.capacity() as u64, spec));
+                buf.copy_interleaved_ref(decoded);
+                samples.extend_from_slice(buf.samples());
+            }
+            Err(SymphoniaError::DecodeError(_)) => continue,
+            Err(SymphoniaError::IoError(_)) => break,
+            Err(err) => {
+                return Err(AppError::Audio(format!(
+                    "Erro decodificando {}: {err}",
+                    format.label()
+                )));
+            }
+        }
     }
 
-    Err(AppError::Audio(format!(
-        "Decodificador {} requer habilitar feature 'symphonia' na compilacao online",
-        format.label()
-    )))
+    let ch = channels.max(1) as usize;
+    let frames = samples.len() / ch;
+    let duration_ms = if sample_rate > 0 {
+        ((frames as u128 * 1000) / sample_rate as u128) as u64
+    } else {
+        0
+    };
+
+    Ok(DecodedAudio {
+        sample_rate,
+        channels: channels.max(1),
+        samples,
+        duration_ms,
+        format,
+    })
 }
 
 pub fn decode_wav(bytes: &[u8]) -> AppResult<DecodedAudio> {

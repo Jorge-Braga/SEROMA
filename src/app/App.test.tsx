@@ -1,11 +1,13 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { App } from './App';
+import { ipcClient } from '../shared/ipc/client';
 import { DEFAULT_SESSION_STATE } from '../shared/ipc/types';
 import { useSessionStore } from '../shared/state/useSessionStore';
 
 describe('AppShell e alternância de ambientes', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await ipcClient.saveSessionState({ ...DEFAULT_SESSION_STATE });
     useSessionStore.setState({
       session: { ...DEFAULT_SESSION_STATE },
       bootstrap: null,

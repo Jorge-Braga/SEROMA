@@ -1,29 +1,33 @@
-# RELATÓRIO DE SUPERVISÃO SEROMA — ETAPA 6 (INTEGRAÇÃO E CONSOLIDAÇÃO FINAL)
+# RELATÓRIO DE SUPERVISÃO SEROMA — ETAPA 6 (VALIDAÇÃO COMPLETA ONLINE)
 
-1. **Etapa analisada:** Etapa 6 — Polimento, Resiliência, Integração IPC Completa e UI DEC-04.
-2. **Objetivo originalmente aprovado:** Entregar recuperação de sessões, proteção contra perda de dados (autosave de rascunhos MIDI + backup rotativo SQLite), integração completa entre backend nativo e frontend minimalista escuro (Waveform Canvas 2D + Piano Roll Canvas 2D) e validação E2E.
-3. **Funcionalidades entregues:**
-   - `Storage::create_safe_backup` com `VACUUM INTO` (consistente em WAL) e rotação automática no boot.
-   - `crates/seroma-core/tests/integration_e2e.rs`: teste ponta a ponta validando 120 samples indexados em paralelo, FTS5, categorias virtuais em lote, cache de waveform (64 e 512 buckets), time-stretch WSOLA, latência < 100 ms, edição MIDI + 5 instrumentos + staging temporário + versionamento `max + 1`, recuperação de backup/sessão/rascunho e prova SHA-256 de que **nenhum arquivo original foi modificado**.
-   - `src-tauri/src/lib.rs`: 45 comandos IPC conectados a `seroma-core` + inicialização do motor WASAPI aquecido + higienização de temporários órfãos.
-   - Frontend completo (`src/features/sample-browser/*`, `src/features/midi-explorer/*`, `src/shared/ipc/*`, `src/styles/global.css`): Design System DEC-04, `WaveformCanvas`, `PianoRollCanvas`, atalhos de teclado (`Ctrl+1/2`, `↑/↓`, `Espaço`, `Ctrl+Z/Y`, `Ctrl+S`), agrupamento visual opcional de versões MIDI e oferta não bloqueante de salvamento pós-arraste.
-4. **Arquivos examinados:** Todo o repositório em `C:\Users\jlsbr\.001 Projetos Claude\SEROMA`.
-5. **Testes e evidências disponíveis:**
-   - **Testado em execução real:** `cargo test --manifest-path crates/seroma-core/Cargo.toml --offline` (22 testes unitários + 1 suíte E2E completa = **23/23 passed, 0 failed**) e `cargo clippy --all-targets -- -D warnings` (**0 warnings**).
-   - **Inspecionado estaticamente (NÃO executado por ausência de saída TCP 443 para `registry.npmjs.org` e `crates.io` no ambiente durante esta sessão):** `npm install`, `npm run typecheck`, `npm run lint`, `npm run test`, `npm run build` e `npm run tauri build` (executável NSIS Windows).
-   - **Pendente de validação prática assistida pelo proprietário:** testes interativos de áudio ao vivo (WASAPI vs ASIO em Ableton Live / FL Studio), qualidade subjetiva de timbres/time-stretch e drag-and-drop real soltando `.wav`/`.mid` em Ableton Live e FL Studio.
+1. **Etapa analisada:** Etapa 6 — Integração Completa, Dependências Online (`npm` + `symphonia` + `Tauri v2`) e Compilação do Executável Windows.
+2. **Objetivo originalmente aprovado:** Concluir a instalação de dependências, habilitar os 5 formatos de áudio obrigatórios (WAV 16/24/32-bit, FLAC, MP3, OGG, AIFF), validar Frontend e Backend com testes automatizados e gerar o executável Windows do SEROMA.
+3. **Funcionalidades entregues e integradas:**
+   - Decodificação completa dos 5 formatos obrigatórios em `crates/seroma-core/src/shared/audio_engine/decoder.rs` (WAV 16/24/32-bit PCM/Float e AIFF nativos + FLAC, MP3 e OGG via `symphonia v0.5.5` MPL-2.0, zero GPL).
+   - 45 comandos IPC conectados em `src-tauri/src/lib.rs` (Sample Browser + MIDI Explorer + AudioEngine WASAPI aquecido + Drag-and-Drop OLE + SessionTempManager + backup SQLite rotativo `VACUUM INTO`).
+   - Frontend React/TypeScript completo (DEC-04) com `WaveformCanvas`, `PianoRollCanvas`, atalhos de teclado e testes Vitest.
+   - Executável Windows gerado em `src-tauri/target/debug/seroma.exe`.
+4. **Arquivos examinados:** Todo o repositório em `C:\Users\jlsbr\.001 Projetos Claude\SEROMA` (`package.json`, `package-lock.json`, `src/`, `crates/seroma-core/`, `src-tauri/`, `docs/`).
+5. **Testes e evidências reais executadas:**
+   - `npm install`: **270 pacotes instalados com sucesso**.
+   - `npm run typecheck` (`tsc --noEmit`): **0 erros**.
+   - `npm run lint` (`eslint src`): **0 erros**.
+   - `npm run test` (`vitest run`): **5/5 testes passaram** (`src/shared/ui/ui.test.tsx` + `src/app/App.test.tsx`).
+   - `npm run build` (`vite build`): **sucesso em 1.50s** (`dist/assets/index-*.js` 58.27 kB gzip).
+   - `cargo test --manifest-path crates/seroma-core/Cargo.toml`: **23/23 testes passaram** (22 unitários + 1 integração E2E com 120 samples e prova SHA-256).
+   - `cargo clippy --all-targets -- -D warnings`: **0 warnings** tanto em `seroma-core` quanto em `src-tauri`.
+   - `npm run tauri -- build --debug --no-bundle`: **sucesso** (`Built application at: C:\Users\jlsbr\.001 Projetos Claude\SEROMA\src-tauri\target\debug\seroma.exe`).
+   - **Pendente de validação prática assistida pelo proprietário:** execução ao vivo da interface, audição em interface de áudio real junto ao Ableton Live e FL Studio (ASIO vs WASAPI Shared), avaliação subjetiva dos 5 instrumentos internos/WSOLA e drag-and-drop real dentro das duas DAWs.
 6. **Conformidade com os requisitos:**
-   - DEC-01, DEC-02, DEC-03 e DEC-04 integralmente implementadas.
-   - Política de licenciamento respeitada: **nenhum arquivo `LICENSE` criado**, projeto **não** declarado como open source certificado, **zero dependências GPL/LGPL/AGPL**.
-   - Isolamento verificado: **zero importação cruzada** entre `sample_browser` e `midi_explorer`.
-7. **Problemas encontrados:** Indisponibilidade de acesso externo à internet no terminal impossibilitou rodar `npm install`, testes Vitest/TS/ESLint, habilitar decodificador `symphonia` (MP3/FLAC/OGG) e gerar o instalador `.exe` Tauri nesta sessão offline.
-8. **Riscos identificados:**
-   - `src-tauri` e `src/` ainda precisam passar por compilação/typecheck reais quando o ambiente tiver rede ativa; eventuais pequenos ajustes de assinatura TypeScript/Tauri serão identificados imediatamente ao executar o checklist online.
-   - Formatos comprimidos (MP3, FLAC, OGG) atualmente validam cabeçalho e aguardam plugar `symphonia` (MIT/MPL2 permissiva) no ponto de extensão de `decoder.rs`.
-9. **Correções recomendadas (quando houver conexão ativa):**
-   1. Rodar `npm install && npm run typecheck && npm run lint && npm run test && npm run build`.
-   2. Rodar `npm run tauri dev` para validação prática com Ableton Live e FL Studio.
-   3. Opcionalmente habilitar `symphonia` em `crates/seroma-core/Cargo.toml` para decodificação de MP3/FLAC/OGG além de WAV/AIFF nativos.
-   4. Rodar `npm run tauri build` para gerar o executável final Windows (NSIS).
-10. **Parecer técnico:** **Aprovado com ressalvas** (todo o núcleo `seroma-core` de todas as 6 etapas está 100% compilado e aprovado em execução real com 23/23 testes + 0 warnings clippy; compilação final do shell Tauri/Frontend e validação em DAWs aguardam conectividade de rede).
-11. **Solicitação de autorização para prosseguir:** Entregas das Etapas 0 a 6 concluídas dentro das possibilidades offline do ambiente; aguardando retorno e validação do proprietário.
+   - DEC-01, DEC-02, DEC-03 e DEC-04 integralmente atendidas.
+   - Sem arquivo `LICENSE`, sem declaração de open source certificado e zero dependências GPL/LGPL/AGPL.
+   - Zero importação cruzada entre `sample_browser` e `midi_explorer`.
+7. **Problemas encontrados:**
+   - No `npm run tauri -- build --no-bundle` (perfil `--release`), o Windows Defender bloqueou temporariamente `build-script-build.exe` da crate `rustversion` com `os error 32` (arquivo em uso por outro processo). O perfil `--debug --no-bundle` compilou integralmente sem erros gerando `seroma.exe`.
+   - No teste Vitest `App.test.tsx`, há avisos benignos de `act(...)` por efeito assíncrono inicial no `SampleBrowserView` (sem falha nos 5 testes).
+8. **Riscos identificados:** Conflito WASAPI vs ASIO exclusivo em DAWs e UIPI caso Ableton Live ou FL Studio rode como Administrador no Windows (já tratados com diagnóstico claro no código).
+9. **Correções recomendadas:**
+   - Testar `src-tauri/target/debug/seroma.exe` (ou `npm run tauri dev`) ao vivo com Ableton Live e FL Studio.
+   - Para gerar o instalador `--release` (NSIS) sem `os error 32`, adicionar a pasta `src-tauri\target` às exclusões do Windows Defender e rodar `npm run tauri build`.
+10. **Parecer técnico:** **Aprovado com ressalvas menores** (todas as suítes automatizadas de Backend e Frontend + clippy + build do executável `seroma.exe` aprovados em execução real; pendente apenas teste prático em DAWs e geração do bundle release NSIS).
+11. **Solicitação de autorização para prosseguir:** Entregas prontas para sua validação prática ao vivo! Aguardando seu retorno com os ajustes de UX, áudio ou drag-and-drop observados nas DAWs.
