@@ -1,0 +1,118 @@
+pub mod migrations;
+pub mod session_repo;
+
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+use rusqlite::Connection;
+
+use crate::shared::contracts::SessionState;
+use crate::shared::error::{AppError, AppResult};
+
+pub struct Storage {
+    conn: Mutex<Connection>,
+    db_path: PathBuf,
+    schema_version: i64,
+}
+
+impl Storage {
+    pub fn open(db_path: &Path) -> AppResult<Self> {
+        if let Some(parent) = db_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut conn = Connection::open(db_path)?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+
+        let schema_version = migrations::run_migrations(&mut conn)?;
+
+        Ok(Self {
+            conn: Mutex::new(conn),
+            db_path: db_path.to_path_buf(),
+            schema_version,
+        })
+    }
+
+    pub fn db_path(&self) -> &Path {
+        &self.db_path
+    }
+
+    pub fn schema_version(&self) -> i64 {
+        self.schema_version
+    }
+
+    pub fn lock_conn(&self) -> AppResult<MutexGuard<'_, Connection>> {
+        self.conn
+            .lock()
+            .map_err(|_| AppError::Internal("Falha ao adquirir lock do SQLite".into()))
+    }
+
+    pub fn journal_mode(&self) -> AppResult<String> {
+        let conn = self.lock_conn()?;
+        let mode: String = conn.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
+        Ok(mode)
+    }
+
+    pub fn load_session(&self) -> AppResult<SessionState> {
+        let conn = self.lock_conn()?;
+        session_repo::load_session(&conn)
+    }
+
+    pub fn save_session(&self, state: &SessionState) -> AppResult<()> {
+        let conn = self.lock_conn()?;
+        session_repo::save_session(&conn, state)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shared::contracts::EnvironmentId;
+    use tempfile::tempdir;
+
+    #[test]
+    fn migration_v001_is_idempotent_and_enables_wal() {
+        let dir = tempdir().expect("tempdir");
+        let db_path = dir.path().join("seroma.db");
+
+        let storage = Storage::open(&db_path).expect("open storage");
+        assert_eq!(storage.schema_version(), migrations::LATEST_SCHEMA_VERSION);
+        assert_eq!(
+            storage.journal_mode().expect("journal mode").to_lowercase(),
+            "wal"
+        );
+        drop(storage);
+
+        let reopened = Storage::open(&db_path).expect("reopen storage");
+        assert_eq!(reopened.schema_version(), migrations::LATEST_SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn session_loads_default_and_persists_sanitized_state() {
+        let dir = tempdir().expect("tempdir");
+        let db_path = dir.path().join("seroma.db");
+        let storage = Storage::open(&db_path).expect("open storage");
+
+        let initial = storage.load_session().expect("load default session");
+        assert_eq!(initial, SessionState::default());
+
+        let updated = SessionState {
+            active_environment: EnvironmentId::MidiExplorer,
+            sample_sidebar_width: 340,
+            sample_inspector_height: 240,
+            midi_sidebar_width: 999,
+            last_sample_folder: Some("C:\\Samples".to_string()),
+            last_midi_folder: Some("C:\\MIDI".to_string()),
+            midi_group_versions: true,
+        };
+        storage.save_session(&updated).expect("save session");
+
+        let reloaded = storage.load_session().expect("reload session");
+        assert_eq!(reloaded.active_environment, EnvironmentId::MidiExplorer);
+        assert_eq!(reloaded.sample_sidebar_width, 340);
+        assert_eq!(reloaded.sample_inspector_height, 240);
+        assert_eq!(reloaded.midi_sidebar_width, 520);
+        assert!(reloaded.midi_group_versions);
+    }
+}

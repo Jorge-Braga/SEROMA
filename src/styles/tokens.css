@@ -1,0 +1,50 @@
+:root {
+  /* Paleta escura minimalista aprovada (DEC-04) */
+  --bg-app: #111317;
+  --bg-panel: #171a20;
+  --bg-elevated: #1f232b;
+  --bg-hover: #252a34;
+  --bg-active: #2b313d;
+
+  --border-subtle: #2a2f3a;
+  --border-strong: #3a4150;
+
+  --text-primary: #eceff4;
+  --text-secondary: #9ba3b4;
+  --text-muted: #6c7486;
+
+  --accent-primary: #e0a44b;
+  --accent-primary-soft: rgba(224, 164, 75, 0.14);
+  --accent-midi: #58b4d1;
+  --accent-midi-soft: rgba(88, 180, 209, 0.14);
+
+  --status-ok: #4caf7d;
+  --status-warn: #e0a44b;
+  --status-error: #d96b6b;
+
+  /* Tipografia */
+  --font-ui: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Code', 'Consolas', monospace;
+
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-md: 13px;
+  --text-lg: 15px;
+
+  /* Espacamento e geometria */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+
+  --topbar-height: 42px;
+  --statusbar-height: 26px;
+
+  /* Transicoes puramente funcionais (<= 100ms) */
+  --transition-fast: 80ms ease-out;
+}
