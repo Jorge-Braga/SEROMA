@@ -146,10 +146,26 @@ pub fn query_samples(storage: &Storage, filter: &SampleQueryFilter) -> AppResult
     }
 
     if let Some(cat_id) = filter.category_id {
+        // Inclui a propria categoria + subcategorias diretas (ex.: Drums inclui Kick, Snare, Hi-Hat...)
+        // e tambem faz correspondencia automatica por instrumento/tipo quando nao classificado manualmente
         conditions.push(
-            "EXISTS (SELECT 1 FROM sample_categories sc WHERE sc.sample_id = s.id AND sc.category_id = ?)".into(),
+            "(
+                EXISTS (
+                    SELECT 1 FROM sample_categories sc
+                    WHERE sc.sample_id = s.id
+                      AND (sc.category_id = ? OR sc.category_id IN (SELECT id FROM virtual_categories WHERE parent_id = ?))
+                )
+                OR LOWER(COALESCE(s.instrument_override, s.instrument, '')) IN (
+                    SELECT LOWER(name) FROM virtual_categories WHERE id = ? OR parent_id = ?
+                )
+                OR LOWER(COALESCE(s.sample_type_override, s.sample_type, '')) IN (
+                    SELECT LOWER(name) FROM virtual_categories WHERE id = ? OR parent_id = ?
+                )
+            )".into(),
         );
-        values.push(Value::Integer(cat_id));
+        for _ in 0..6 {
+            values.push(Value::Integer(cat_id));
+        }
     }
 
     if !conditions.is_empty() {
@@ -289,7 +305,7 @@ pub fn delete_virtual_category(storage: &Storage, category_id: i64) -> AppResult
 pub fn list_virtual_categories(storage: &Storage) -> AppResult<Vec<VirtualCategory>> {
     let conn = storage.lock_conn()?;
     let mut stmt = conn.prepare(
-        "SELECT id, parent_id, name, kind FROM virtual_categories ORDER BY kind ASC, name ASC",
+        "SELECT id, parent_id, name, kind FROM virtual_categories ORDER BY parent_id ASC NULLS FIRST, id ASC",
     )?;
     let rows = stmt
         .query_map([], |r| {
@@ -465,5 +481,71 @@ mod tests {
         // Originais 100% intactos
         assert_eq!(std::fs::read(&p1).expect("read p1"), bytes1);
         assert_eq!(std::fs::read(&p2).expect("read p2"), bytes2);
+    }
+
+    #[test]
+    fn default_musical_folders_v003_filter_kick_bass_and_parent_drums() {
+        let dir = tempdir().expect("tempdir");
+        let storage = Storage::open(&dir.path().join("seroma.db")).expect("db");
+
+        let cats = list_virtual_categories(&storage).expect("seed cats");
+        let drums = cats.iter().find(|c| c.name == "Drums").expect("Drums seed");
+        let kick = cats.iter().find(|c| c.name == "Kick").expect("Kick seed");
+        let snare = cats.iter().find(|c| c.name == "Snare").expect("Snare seed");
+        let guitar = cats.iter().find(|c| c.name == "Guitar").expect("Guitar seed");
+        let bass = cats.iter().find(|c| c.name == "Bass").expect("Bass seed");
+        assert_eq!(kick.parent_id, Some(drums.id));
+        assert_eq!(snare.parent_id, Some(drums.id));
+        assert_eq!(guitar.parent_id, None);
+        assert_eq!(bass.parent_id, None);
+
+        let lib = dir.path().join("Kit");
+        std::fs::create_dir_all(&lib).expect("kit dir");
+        std::fs::write(
+            lib.join("808_Kick_Punch.wav"),
+            encode_wav_pcm16(&vec![0.3; 2205], 44_100, 1),
+        )
+        .expect("kick");
+        std::fs::write(
+            lib.join("Funk_Snare_Dry.wav"),
+            encode_wav_pcm16(&vec![0.3; 2205], 44_100, 1),
+        )
+        .expect("snare");
+        std::fs::write(
+            lib.join("Soul_Guitar_Chords.wav"),
+            encode_wav_pcm16(&vec![0.3; 2205], 44_100, 1),
+        )
+        .expect("guitar");
+        scan_sample_folder(&storage, &lib).expect("scan");
+
+        let kicks = query_samples(
+            &storage,
+            &SampleQueryFilter {
+                category_id: Some(kick.id),
+                ..Default::default()
+            },
+        )
+        .expect("kicks");
+        assert_eq!(kicks.len(), 1);
+
+        let all_drums = query_samples(
+            &storage,
+            &SampleQueryFilter {
+                category_id: Some(drums.id),
+                ..Default::default()
+            },
+        )
+        .expect("drums");
+        assert_eq!(all_drums.len(), 2);
+
+        let guitars = query_samples(
+            &storage,
+            &SampleQueryFilter {
+                category_id: Some(guitar.id),
+                ..Default::default()
+            },
+        )
+        .expect("guitars");
+        assert_eq!(guitars.len(), 1);
     }
 }

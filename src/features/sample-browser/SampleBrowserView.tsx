@@ -1,13 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AudioLines,
+  ChevronDown,
+  ChevronRight,
+  Folder,
+  FolderPlus,
   GripVertical,
   Play,
   Repeat,
   Search,
   Square,
   Star,
-  Tag,
 } from 'lucide-react';
 import { ipcClient } from '../../shared/ipc/client';
 import {
@@ -33,7 +36,9 @@ export function SampleBrowserView() {
 
   const [pinnedRoots, setPinnedRoots] = useState<string[]>([]);
   const [categories, setCategories] = useState<VirtualCategory[]>([]);
+  const [expandedCats, setExpandedCats] = useState<Record<number, boolean>>({});
   const [newCategoryName, setNewCategoryName] = useState('');
+  const [newCategoryParentId, setNewCategoryParentId] = useState<number | null>(null);
 
   const [search, setSearch] = useState('');
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
@@ -78,6 +83,14 @@ export function SampleBrowserView() {
       ]);
       setPinnedRoots(roots);
       setCategories(cats);
+      setExpandedCats((prev) => {
+        if (Object.keys(prev).length > 0) return prev;
+        const initial: Record<number, boolean> = {};
+        for (const c of cats) {
+          if (c.name === 'Drums') initial[c.id] = true;
+        }
+        return initial;
+      });
       setSamples(items);
     } catch {
       // Ambiente web-preview retorna lista vazia silenciosamente
@@ -202,8 +215,16 @@ export function SampleBrowserView() {
     event.preventDefault();
     if (!newCategoryName.trim()) return;
     try {
-      await ipcClient.createVirtualCategory(newCategoryName.trim(), 'category', null);
+      await ipcClient.createVirtualCategory(
+        newCategoryName.trim(),
+        'instrument',
+        newCategoryParentId,
+      );
       setNewCategoryName('');
+      if (newCategoryParentId !== null) {
+        setExpandedCats((prev) => ({ ...prev, [newCategoryParentId]: true }));
+      }
+      setNewCategoryParentId(null);
       await refreshLibrary();
     } catch (err) {
       showToast({ message: String(err), tone: 'error' });
@@ -253,6 +274,118 @@ export function SampleBrowserView() {
           <span>Toda a biblioteca indexada</span>
         </button>
 
+        <div className="seroma-section-label">Coleções & Instrumentos</div>
+        <button
+          type="button"
+          className="seroma-nav-item"
+          data-active={favoritesOnly}
+          onClick={() => setFavoritesOnly((v) => !v)}
+        >
+          <Star size={13} />
+          <span>Favoritos</span>
+        </button>
+
+        {categories
+          .filter((c) => c.parent_id === null)
+          .map((cat) => {
+            const subcats = categories.filter((sub) => sub.parent_id === cat.id);
+            const isOpen = !!expandedCats[cat.id];
+            return (
+              <div key={cat.id}>
+                <div className="seroma-cat-row">
+                  {subcats.length > 0 ? (
+                    <button
+                      type="button"
+                      className="seroma-tree-chevron"
+                      aria-label={isOpen ? `Recolher ${cat.name}` : `Expandir ${cat.name}`}
+                      onClick={() =>
+                        setExpandedCats((prev) => ({ ...prev, [cat.id]: !isOpen }))
+                      }
+                    >
+                      {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                    </button>
+                  ) : (
+                    <span className="seroma-tree-spacer" />
+                  )}
+                  <button
+                    type="button"
+                    className="seroma-nav-item"
+                    data-active={selectedCategoryId === cat.id}
+                    onClick={() => {
+                      setSelectedFolder(null);
+                      setSelectedCategoryId(selectedCategoryId === cat.id ? null : cat.id);
+                    }}
+                  >
+                    <Folder size={13} />
+                    <span className="seroma-truncate">{cat.name}</span>
+                  </button>
+                  {selectedIds.length > 0 ? (
+                    <IconButton
+                      title={`Adicionar ${selectedIds.length} sample(s) em ${cat.name}`}
+                      onClick={() => void handleAssignBatch(cat.id)}
+                      label={`+${selectedIds.length}`}
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      className="seroma-tree-action-btn"
+                      title={`Criar subpasta em ${cat.name}`}
+                      onClick={() => setNewCategoryParentId(cat.id)}
+                    >
+                      <FolderPlus size={11} />
+                    </button>
+                  )}
+                </div>
+
+                {isOpen && subcats.length > 0 ? (
+                  <div className="seroma-midi-sublist">
+                    {subcats.map((sub) => (
+                      <div key={sub.id} className="seroma-cat-row">
+                        <button
+                          type="button"
+                          className="seroma-nav-item"
+                          data-active={selectedCategoryId === sub.id}
+                          onClick={() => {
+                            setSelectedFolder(null);
+                            setSelectedCategoryId(
+                              selectedCategoryId === sub.id ? null : sub.id,
+                            );
+                          }}
+                        >
+                          <Folder size={12} />
+                          <span className="seroma-truncate">{sub.name}</span>
+                        </button>
+                        {selectedIds.length > 0 ? (
+                          <IconButton
+                            title={`Adicionar ${selectedIds.length} sample(s) em ${sub.name}`}
+                            onClick={() => void handleAssignBatch(sub.id)}
+                            label={`+${selectedIds.length}`}
+                          />
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+
+        <form className="seroma-inline-form" onSubmit={handleCreateCategory}>
+          <input
+            className="seroma-input"
+            placeholder={
+              newCategoryParentId
+                ? `Subpasta em ${categories.find((c) => c.id === newCategoryParentId)?.name ?? ''}...`
+                : 'Nova pasta musical...'
+            }
+            value={newCategoryName}
+            onChange={(e) => setNewCategoryName(e.target.value)}
+          />
+          <IconButton type="submit" title="Criar pasta virtual">
+            <FolderPlus size={14} />
+          </IconButton>
+        </form>
+
         <FileSystemTree
           pinnedRoots={pinnedRoots}
           selectedPath={selectedFolder}
@@ -265,41 +398,6 @@ export function SampleBrowserView() {
           }
           onRecursiveIndex={(path) => void handleRecursiveIndex(path)}
         />
-
-        <div className="seroma-section-label">Categorias virtuais</div>
-        <form className="seroma-inline-form" onSubmit={handleCreateCategory}>
-          <input
-            className="seroma-input"
-            placeholder="Nova categoria..."
-            value={newCategoryName}
-            onChange={(e) => setNewCategoryName(e.target.value)}
-          />
-          <IconButton type="submit" title="Criar categoria">
-            <Tag size={14} />
-          </IconButton>
-        </form>
-        {categories.map((cat) => (
-          <div key={cat.id} className="seroma-cat-row">
-            <button
-              type="button"
-              className="seroma-nav-item"
-              data-active={selectedCategoryId === cat.id}
-              onClick={() =>
-                setSelectedCategoryId(selectedCategoryId === cat.id ? null : cat.id)
-              }
-            >
-              <Tag size={12} />
-              <span className="seroma-truncate">{cat.name}</span>
-            </button>
-            {selectedIds.length > 0 ? (
-              <IconButton
-                title="Aplicar aos selecionados"
-                onClick={() => void handleAssignBatch(cat.id)}
-                label={`+${selectedIds.length}`}
-              />
-            ) : null}
-          </div>
-        ))}
       </div>
     </section>
   );

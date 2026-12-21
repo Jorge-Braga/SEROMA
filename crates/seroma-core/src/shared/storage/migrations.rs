@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 use crate::shared::error::AppResult;
 
-pub const LATEST_SCHEMA_VERSION: i64 = 2;
+pub const LATEST_SCHEMA_VERSION: i64 = 3;
 
 pub fn run_migrations(conn: &mut Connection) -> AppResult<i64> {
     conn.execute_batch(
@@ -184,6 +184,52 @@ pub fn run_migrations(conn: &mut Connection) -> AppResult<i64> {
             INSERT INTO schema_migrations (version, applied_at)
             VALUES (2, datetime('now'));
             ",
+        )?;
+        tx.commit()?;
+    }
+
+    if current < 3 {
+        let tx = conn.transaction()?;
+        let existing_count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM virtual_categories",
+            [],
+            |row| row.get(0),
+        )?;
+
+        if existing_count == 0 {
+            tx.execute(
+                "INSERT INTO virtual_categories (parent_id, name, kind) VALUES (NULL, 'Drums', 'instrument')",
+                [],
+            )?;
+            let drums_id = tx.last_insert_rowid();
+
+            for sub in ["Kick", "Snare", "Hi-Hat", "Clap", "Perc", "Drum Loops"] {
+                tx.execute(
+                    "INSERT INTO virtual_categories (parent_id, name, kind) VALUES (?1, ?2, 'instrument')",
+                    rusqlite::params![drums_id, sub],
+                )?;
+            }
+
+            let top_instruments = [
+                ("Bass", "instrument"),
+                ("Guitar", "instrument"),
+                ("Piano / Keys", "instrument"),
+                ("Synth", "instrument"),
+                ("Brass / Horns", "instrument"),
+                ("Vocals", "instrument"),
+                ("FX", "sample_type"),
+            ];
+            for (name, kind) in top_instruments {
+                tx.execute(
+                    "INSERT INTO virtual_categories (parent_id, name, kind) VALUES (NULL, ?1, ?2)",
+                    rusqlite::params![name, kind],
+                )?;
+            }
+        }
+
+        tx.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (3, datetime('now'))",
+            [],
         )?;
         tx.commit()?;
     }
