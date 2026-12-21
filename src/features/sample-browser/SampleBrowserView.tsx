@@ -1,16 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AudioLines,
+  ChevronsUpDown,
   ChevronDown,
   ChevronRight,
   Folder,
   FolderPlus,
   GripVertical,
+  Heart,
+  MoreVertical,
   Play,
+  Plus,
   Repeat,
   Search,
   Square,
-  Star,
   Trash2,
 } from 'lucide-react';
 import { ipcClient } from '../../shared/ipc/client';
@@ -28,6 +31,25 @@ import { IconButton } from '../../shared/ui/IconButton';
 import { ResizableSplitPane } from '../../shared/ui/ResizableSplitPane';
 import { Toolbar } from '../../shared/ui/Toolbar';
 import { WaveformCanvas } from './WaveformCanvas';
+
+type SortField = 'name' | 'time' | 'key' | 'bpm';
+type SortDir = 'asc' | 'desc';
+
+function formatDuration(ms: number): string {
+  if (!ms || ms <= 0) return '0:00';
+  const totalSec = Math.round(ms / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+function formatKeyLabel(raw: string | null): string {
+  if (!raw) return '—';
+  if (raw.endsWith('m') && !raw.endsWith('min')) {
+    return `${raw.slice(0, -1)} min`;
+  }
+  return raw;
+}
 
 export function SampleBrowserView() {
   const sidebarWidth = useSessionStore((s) => s.session.sample_sidebar_width);
@@ -48,8 +70,14 @@ export function SampleBrowserView() {
   const [genreFilter, setGenreFilter] = useState('');
   const [instrumentFilter, setInstrumentFilter] = useState('');
 
+  const [sortField, setSortField] = useState<SortField>('name');
+  const [sortDir, setSortDir] = useState<SortDir>('asc');
+
   const [samples, setSamples] = useState<SampleItem[]>([]);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [openAddMenuFor, setOpenAddMenuFor] = useState<number | null>(null);
+  const [openMoreMenuFor, setOpenMoreMenuFor] = useState<number | null>(null);
+
   const [transport, setTransport] = useState<SampleTransportState>({
     audition_active: false,
     selected_index: null,
@@ -62,10 +90,38 @@ export function SampleBrowserView() {
   const [bpmStretchEnabled, setBpmStretchEnabled] = useState(false);
   const [targetBpm, setTargetBpm] = useState(120);
 
+  const sortedSamples = useMemo(() => {
+    const copy = [...samples];
+    const mult = sortDir === 'asc' ? 1 : -1;
+    copy.sort((a, b) => {
+      switch (sortField) {
+        case 'time':
+          return (a.duration_ms - b.duration_ms) * mult;
+        case 'bpm':
+          return ((a.bpm ?? -1) - (b.bpm ?? -1)) * mult;
+        case 'key':
+          return (a.musical_key ?? 'zzz').localeCompare(b.musical_key ?? 'zzz') * mult;
+        case 'name':
+        default:
+          return a.file_name.localeCompare(b.file_name) * mult;
+      }
+    });
+    return copy;
+  }, [samples, sortDir, sortField]);
+
+  const toggleSort = (field: SortField) => {
+    if (sortField === field) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortField(field);
+      setSortDir('asc');
+    }
+  };
+
   const selectedSample = useMemo(() => {
     if (transport.selected_index === null) return null;
-    return samples[transport.selected_index] ?? null;
-  }, [samples, transport.selected_index]);
+    return sortedSamples[transport.selected_index] ?? null;
+  }, [sortedSamples, transport.selected_index]);
 
   const refreshLibrary = useCallback(async () => {
     try {
@@ -102,6 +158,16 @@ export function SampleBrowserView() {
     void refreshLibrary();
   }, [refreshLibrary]);
 
+  // Fecha menus popovers ao clicar fora
+  useEffect(() => {
+    const closeMenus = () => {
+      setOpenAddMenuFor(null);
+      setOpenMoreMenuFor(null);
+    };
+    window.addEventListener('click', closeMenus);
+    return () => window.removeEventListener('click', closeMenus);
+  }, []);
+
   useEffect(() => {
     if (!selectedSample) {
       setDetailWave(null);
@@ -127,7 +193,7 @@ export function SampleBrowserView() {
   }, [selectedSample]);
 
   useEffect(() => {
-    const visible = samples.slice(0, 40).filter((s) => !miniPeaks[s.id]);
+    const visible = sortedSamples.slice(0, 40).filter((s) => !miniPeaks[s.id]);
     if (visible.length === 0) return;
     let cancelled = false;
     for (const item of visible) {
@@ -143,7 +209,7 @@ export function SampleBrowserView() {
     return () => {
       cancelled = true;
     };
-  }, [samples, miniPeaks]);
+  }, [sortedSamples, miniPeaks]);
 
   const handlePlayItem = useCallback(
     async (index: number, item: SampleItem) => {
@@ -167,12 +233,12 @@ export function SampleBrowserView() {
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
 
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-        if (samples.length === 0) return;
+        if (sortedSamples.length === 0) return;
         event.preventDefault();
         const delta = event.key === 'ArrowDown' ? 1 : -1;
         void ipcClient
           .navigateSamples(
-            samples.map((s) => s.path),
+            sortedSamples.map((s) => s.path),
             delta,
           )
           .then(setTransport)
@@ -185,7 +251,7 @@ export function SampleBrowserView() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [samples]);
+  }, [sortedSamples]);
 
   const handleSelectTreeFolder = async (folderPath: string) => {
     setSelectedFolder(folderPath);
@@ -232,14 +298,15 @@ export function SampleBrowserView() {
     }
   };
 
-  const handleAssignBatch = async (categoryId: number) => {
-    if (selectedIds.length === 0) return;
+  const handleAssignSampleToCategory = async (sampleIds: number[], categoryId: number, catName: string) => {
+    if (sampleIds.length === 0) return;
     try {
-      await ipcClient.assignCategoriesBatch(selectedIds, [categoryId]);
+      await ipcClient.assignCategoriesBatch(sampleIds, [categoryId]);
       showToast({
-        message: `${selectedIds.length} sample(s) classificado(s) sem alterar originais.`,
+        message: `Adicionado em "${catName}" sem alterar os arquivos originais.`,
         tone: 'ok',
       });
+      setOpenAddMenuFor(null);
       await refreshLibrary();
     } catch (err) {
       showToast({ message: String(err), tone: 'error' });
@@ -247,7 +314,7 @@ export function SampleBrowserView() {
   };
 
   const sidebar = (
-    <section className="seroma-panel" aria-label="Navegação por raízes, pastas e categorias">
+    <section className="seroma-panel" aria-label="Navegação por coleções e raízes">
       <Toolbar
         title="Navegador"
         right={
@@ -256,7 +323,7 @@ export function SampleBrowserView() {
             title="Filtrar favoritos"
             onClick={() => setFavoritesOnly((v) => !v)}
           >
-            <Star size={13} />
+            <Heart size={13} fill={favoritesOnly ? 'currentColor' : 'none'} />
           </IconButton>
         }
       />
@@ -282,7 +349,7 @@ export function SampleBrowserView() {
           data-active={favoritesOnly}
           onClick={() => setFavoritesOnly((v) => !v)}
         >
-          <Star size={13} />
+          <Heart size={13} fill={favoritesOnly ? 'currentColor' : 'none'} />
           <span>Favoritos</span>
         </button>
 
@@ -323,7 +390,9 @@ export function SampleBrowserView() {
                   {selectedIds.length > 0 ? (
                     <IconButton
                       title={`Adicionar ${selectedIds.length} sample(s) em ${cat.name}`}
-                      onClick={() => void handleAssignBatch(cat.id)}
+                      onClick={() =>
+                        void handleAssignSampleToCategory(selectedIds, cat.id, cat.name)
+                      }
                       label={`+${selectedIds.length}`}
                     />
                   ) : (
@@ -373,7 +442,9 @@ export function SampleBrowserView() {
                         {selectedIds.length > 0 ? (
                           <IconButton
                             title={`Adicionar ${selectedIds.length} sample(s) em ${sub.name}`}
-                            onClick={() => void handleAssignBatch(sub.id)}
+                            onClick={() =>
+                              void handleAssignSampleToCategory(selectedIds, sub.id, sub.name)
+                            }
                             label={`+${selectedIds.length}`}
                           />
                         ) : (
@@ -461,76 +532,218 @@ export function SampleBrowserView() {
         right={<Badge tone="accent">Modo A · Setas ↑/↓</Badge>}
       />
 
-      {samples.length === 0 ? (
+      {sortedSamples.length === 0 ? (
         <EmptyState
           icon={<AudioLines size={28} />}
           title="Sample Browser pronto"
-          description="Navegue pelas unidades do computador à esquerda a partir da raiz. Clique em qualquer pasta para ouvir seus samples imediatamente — sem alterar nenhum arquivo original."
+          description="Navegue pelas unidades do computador à esquerda a partir da raiz ou clique em uma família musical (Drums, Cordas...). Seus arquivos originais nunca serão alterados."
         />
       ) : (
-        <div className="seroma-list" role="listbox" aria-label="Lista de samples">
-          {samples.map((item, idx) => {
-            const isSelected = transport.selected_index === idx;
-            const isChecked = selectedIds.includes(item.id);
-            return (
-              <div
-                key={item.id}
-                role="option"
-                aria-selected={isSelected}
-                className="seroma-sample-row"
-                data-selected={isSelected}
-                onClick={() => void handlePlayItem(idx, item)}
-              >
-                <input
-                  type="checkbox"
-                  checked={isChecked}
-                  onClick={(e) => e.stopPropagation()}
-                  onChange={(e) => {
-                    setSelectedIds((prev) =>
-                      e.target.checked
-                        ? [...prev, item.id]
-                        : prev.filter((id) => id !== item.id),
-                    );
-                  }}
-                />
-                <IconButton
-                  title="Arrastar para a DAW"
-                  onMouseDown={(e) => {
-                    e.stopPropagation();
-                    void ipcClient.dragSampleToDaw(item.path).catch((err) => {
-                      showToast({ message: String(err), tone: 'error' });
-                    });
-                  }}
+        <div className="seroma-list-container">
+          <div className="seroma-sample-header">
+            <span />
+            <button
+              type="button"
+              className="seroma-sort-btn"
+              data-active={sortField === 'name'}
+              onClick={() => toggleSort('name')}
+            >
+              <span>Sample</span>
+              <ChevronsUpDown size={11} />
+            </button>
+            <span className="seroma-header-spacer" />
+            <button
+              type="button"
+              className="seroma-sort-btn"
+              data-active={sortField === 'time'}
+              onClick={() => toggleSort('time')}
+            >
+              <span>Time</span>
+              <ChevronsUpDown size={11} />
+            </button>
+            <button
+              type="button"
+              className="seroma-sort-btn"
+              data-active={sortField === 'key'}
+              onClick={() => toggleSort('key')}
+            >
+              <span>Key</span>
+              <ChevronsUpDown size={11} />
+            </button>
+            <button
+              type="button"
+              className="seroma-sort-btn"
+              data-active={sortField === 'bpm'}
+              onClick={() => toggleSort('bpm')}
+            >
+              <span>BPM</span>
+              <ChevronsUpDown size={11} />
+            </button>
+            <span />
+          </div>
+
+          <div className="seroma-list" role="listbox" aria-label="Lista de samples">
+            {sortedSamples.map((item, idx) => {
+              const isSelected = transport.selected_index === idx;
+              const isChecked = selectedIds.includes(item.id);
+              return (
+                <div
+                  key={item.id}
+                  role="option"
+                  aria-selected={isSelected}
+                  className="seroma-sample-row-modern"
+                  data-selected={isSelected}
+                  onClick={() => void handlePlayItem(idx, item)}
                 >
-                  <GripVertical size={13} />
-                </IconButton>
-                <span className="seroma-truncate seroma-sample-name">{item.file_name}</span>
-                <div className="seroma-mini-wave">
-                  <WaveformCanvas
-                    peaks={miniPeaks[item.id] ?? []}
-                    height={22}
-                    active={isSelected && transport.audition_active}
-                  />
+                  <div className="seroma-row-lead">
+                    <input
+                      type="checkbox"
+                      checked={isChecked}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => {
+                        setSelectedIds((prev) =>
+                          e.target.checked
+                            ? [...prev, item.id]
+                            : prev.filter((id) => id !== item.id),
+                        );
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="seroma-drag-grip"
+                      title="Arrastar para Ableton Live / FL Studio"
+                      onMouseDown={(e) => {
+                        e.stopPropagation();
+                        void ipcClient.dragSampleToDaw(item.path).catch((err) => {
+                          showToast({ message: String(err), tone: 'error' });
+                        });
+                      }}
+                    >
+                      <GripVertical size={14} />
+                    </button>
+                  </div>
+
+                  <div className="seroma-sample-title-col">
+                    <span className="seroma-truncate seroma-sample-name">{item.file_name}</span>
+                    {item.instrument || item.genre ? (
+                      <span className="seroma-sample-sub">
+                        {[item.instrument, item.genre, item.sample_type]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                    ) : null}
+                  </div>
+
+                  <div className="seroma-mini-wave-modern">
+                    <WaveformCanvas
+                      peaks={miniPeaks[item.id] ?? []}
+                      height={28}
+                      compact
+                      active={isSelected && transport.audition_active}
+                    />
+                  </div>
+
+                  <span className="mono seroma-col-val">{formatDuration(item.duration_ms)}</span>
+                  <span className="seroma-col-val">{formatKeyLabel(item.musical_key)}</span>
+                  <span className="mono seroma-col-val">
+                    {item.bpm ? Math.round(item.bpm) : '—'}
+                  </span>
+
+                  <div
+                    className="seroma-row-actions"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      className="seroma-row-icon"
+                      data-active={item.is_favorite}
+                      title="Favoritar"
+                      onClick={() =>
+                        void ipcClient
+                          .toggleSampleFavorite(item.path)
+                          .then(() => refreshLibrary())
+                      }
+                    >
+                      <Heart size={15} fill={item.is_favorite ? 'currentColor' : 'none'} />
+                    </button>
+
+                    <div className="seroma-popover-anchor">
+                      <button
+                        type="button"
+                        className="seroma-row-icon"
+                        title="Adicionar a pasta musical"
+                        onClick={() => {
+                          setOpenMoreMenuFor(null);
+                          setOpenAddMenuFor(openAddMenuFor === item.id ? null : item.id);
+                        }}
+                      >
+                        <Plus size={16} />
+                      </button>
+
+                      {openAddMenuFor === item.id ? (
+                        <div className="seroma-popover-menu">
+                          <div className="seroma-popover-title">Adicionar em...</div>
+                          {categories.map((cat) => (
+                            <button
+                              key={cat.id}
+                              type="button"
+                              className="seroma-popover-item"
+                              onClick={() =>
+                                void handleAssignSampleToCategory([item.id], cat.id, cat.name)
+                              }
+                            >
+                              <span>{cat.parent_id ? `↳ ${cat.name}` : cat.name}</span>
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+
+                    <div className="seroma-popover-anchor">
+                      <button
+                        type="button"
+                        className="seroma-row-icon"
+                        title="Mais ações"
+                        onClick={() => {
+                          setOpenAddMenuFor(null);
+                          setOpenMoreMenuFor(openMoreMenuFor === item.id ? null : item.id);
+                        }}
+                      >
+                        <MoreVertical size={15} />
+                      </button>
+
+                      {openMoreMenuFor === item.id ? (
+                        <div className="seroma-popover-menu">
+                          <button
+                            type="button"
+                            className="seroma-popover-item"
+                            onMouseDown={() => {
+                              setOpenMoreMenuFor(null);
+                              void ipcClient.dragSampleToDaw(item.path).catch((err) => {
+                                showToast({ message: String(err), tone: 'error' });
+                              });
+                            }}
+                          >
+                            Arrastar para DAW
+                          </button>
+                          <button
+                            type="button"
+                            className="seroma-popover-item"
+                            onClick={() => {
+                              setOpenMoreMenuFor(null);
+                              showToast({ message: `Arquivo original: ${item.path}`, tone: 'info' });
+                            }}
+                          >
+                            Ver caminho físico
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
                 </div>
-                <span className="mono seroma-meta-cell">
-                  {item.bpm ? `${Math.round(item.bpm)} BPM` : '—'}
-                </span>
-                <span className="mono seroma-meta-cell">{item.musical_key ?? '—'}</span>
-                <IconButton
-                  active={item.is_favorite}
-                  title="Favoritar"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void ipcClient
-                      .toggleSampleFavorite(item.path)
-                      .then(() => refreshLibrary());
-                  }}
-                >
-                  <Star size={13} />
-                </IconButton>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
       )}
     </section>

@@ -5,6 +5,7 @@ interface WaveformCanvasProps {
   height: number;
   playheadRatio?: number;
   active?: boolean;
+  compact?: boolean;
   onSeek?: (ratio: number) => void;
 }
 
@@ -13,6 +14,7 @@ export function WaveformCanvas({
   height,
   playheadRatio,
   active = false,
+  compact = false,
   onSeek,
 }: WaveformCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -32,28 +34,38 @@ export function WaveformCanvas({
     const styles = getComputedStyle(document.documentElement);
     const waveColor = active
       ? styles.getPropertyValue('--accent-primary').trim() || '#e0a44b'
-      : styles.getPropertyValue('--text-secondary').trim() || '#9ba3b4';
+      : styles.getPropertyValue('--text-muted').trim() || '#6c7486';
     const centerLine = styles.getPropertyValue('--border-subtle').trim() || '#2a2f3a';
     const headColor = styles.getPropertyValue('--text-primary').trim() || '#eceff4';
 
     ctx.clearRect(0, 0, width, height);
 
     const midY = height / 2;
-    ctx.strokeStyle = centerLine;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(0, midY);
-    ctx.lineTo(width, midY);
-    ctx.stroke();
+    if (!compact) {
+      ctx.strokeStyle = centerLine;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, midY);
+      ctx.lineTo(width, midY);
+      ctx.stroke();
+    }
 
     if (peaks.length > 0) {
-      const barW = width / peaks.length;
+      // Barras verticais finas e espacadas estilo referencia
+      const targetBars = compact ? Math.min(peaks.length, Math.floor(width / 3.5)) : peaks.length;
+      const step = peaks.length / Math.max(1, targetBars);
+      const slotW = width / Math.max(1, targetBars);
+      const barW = compact ? Math.max(1.5, Math.min(2.2, slotW - 1.4)) : Math.max(1.2, slotW - 0.8);
+
       ctx.fillStyle = waveColor;
-      for (let i = 0; i < peaks.length; i++) {
-        const [minV, maxV] = peaks[i];
+      for (let i = 0; i < targetBars; i++) {
+        const srcIdx = Math.min(peaks.length - 1, Math.floor(i * step));
+        const [minV, maxV] = peaks[srcIdx];
         const amp = Math.max(Math.abs(minV), Math.abs(maxV));
-        const barH = Math.max(1.5, amp * (height - 4));
-        ctx.fillRect(i * barW, midY - barH / 2, Math.max(1, barW - 0.6), barH);
+        const barH = Math.max(2, amp * (height - (compact ? 4 : 8)));
+        const x = i * slotW + (slotW - barW) / 2;
+        const y = midY - barH / 2;
+        ctx.fillRect(x, y, barW, barH);
       }
     }
 
@@ -66,7 +78,7 @@ export function WaveformCanvas({
       ctx.lineTo(x, height);
       ctx.stroke();
     }
-  }, [peaks, height, playheadRatio, active]);
+  }, [peaks, height, playheadRatio, active, compact]);
 
   const handleClick = (event: React.MouseEvent<HTMLCanvasElement>) => {
     if (!onSeek || !canvasRef.current) return;
