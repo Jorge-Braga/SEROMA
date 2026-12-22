@@ -99,6 +99,45 @@ impl Storage {
 
         Ok(target)
     }
+
+    /// Backup inteligente de inicializacao:
+    /// - Nunca duplica bancos gigantes (> 32 MB, ex.: 1M de MIDIs indexados) para nao travar o boot nem lotar o SSD;
+    /// - Roda no maximo 1 vez a cada 24h;
+    /// - Deve ser chamado em thread de segundo plano apos abrir a janela.
+    pub fn create_smart_boot_backup(
+        &self,
+        backup_dir: &Path,
+        max_keep: usize,
+    ) -> AppResult<Option<PathBuf>> {
+        const MAX_AUTO_BACKUP_BYTES: u64 = 32 * 1024 * 1024;
+        if let Ok(meta) = std::fs::metadata(&self.db_path) {
+            if meta.len() > MAX_AUTO_BACKUP_BYTES {
+                return Ok(None);
+            }
+        }
+
+        if let Ok(rd) = std::fs::read_dir(backup_dir) {
+            let now = std::time::SystemTime::now();
+            for entry in rd.flatten() {
+                let p = entry.path();
+                let is_bkp = p
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| n.starts_with("seroma_backup_") && n.ends_with(".db"))
+                    .unwrap_or(false);
+                if !is_bkp {
+                    continue;
+                }
+                if let Ok(Ok(age)) = entry.metadata().and_then(|m| m.modified()).map(|t| now.duration_since(t)) {
+                    if age.as_secs() < 24 * 60 * 60 {
+                        return Ok(None);
+                    }
+                }
+            }
+        }
+
+        self.create_safe_backup(backup_dir, max_keep).map(Some)
+    }
 }
 
 #[cfg(test)]

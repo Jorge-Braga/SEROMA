@@ -903,21 +903,27 @@ pub fn run() {
         .setup(|app| {
             let data_dir = resolve_data_dir(app.handle());
             let db_path = data_dir.join("seroma.db");
-            let storage = Storage::open(&db_path)?;
-
-            // Backup rotativo silencioso no boot (mantem ultimas 5 copias)
-            let _ = storage.create_safe_backup(&data_dir.join("backups"), 5);
+            let storage = Arc::new(Storage::open(&db_path)?);
 
             let temp_manager = SessionTempManager::new_system()?;
-            let _ = SessionTempManager::cleanup_stale_sessions(
-                &std::env::temp_dir(),
-                Some(temp_manager.session_dir()),
-            );
+            let keep_temp = temp_manager.session_dir().to_path_buf();
+
+            // Tarefas de manutencao (backup inteligente + limpeza de sessoes antigas)
+            // rodam em segundo plano sem jamais bloquear a abertura da janela.
+            let storage_bg = Arc::clone(&storage);
+            let backup_dir = data_dir.join("backups");
+            std::thread::spawn(move || {
+                let _ = SessionTempManager::cleanup_stale_sessions(
+                    &std::env::temp_dir(),
+                    Some(&keep_temp),
+                );
+                let _ = storage_bg.create_smart_boot_backup(&backup_dir, 3);
+            });
 
             let audio = AudioEngine::new_warm();
 
             app.manage(AppState {
-                storage: Arc::new(storage),
+                storage,
                 audio: Arc::new(audio),
                 sample_player: Arc::new(Mutex::new(SampleBrowserPlayer::default())),
                 midi_editor: Mutex::new(None),
