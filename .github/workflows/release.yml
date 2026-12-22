@@ -115,5 +115,6 @@ jobs:
       - name: Criar GitHub Release com Windows (Portátil + Setup) e macOS (.dmg)
         uses: softprops/action-gh-release@v2
         with:
-          files: release-assets/*
+          files: |
+            release-assets/**/*
           generate_release_notes: true
