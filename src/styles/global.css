@@ -1361,3 +1361,11 @@ select:focus-visible,
   width: 100%;
   margin-top: 2px;
 }
+
+.seroma-midi-draggable-row {
+  cursor: grab;
+}
+
+.seroma-midi-draggable-row:active {
+  cursor: grabbing;
+}

@@ -426,6 +426,10 @@ export const ipcClient = {
     return invoke<MidiEditorSnapshot>('midi_redo');
   },
 
+  async dragMidiFileToDaw(path: string): Promise<DragOutcome> {
+    return invoke<DragOutcome>('midi_drag_file_to_daw', { path });
+  },
+
   async dragMidiToDaw(): Promise<[DragOutcome, MidiEditorSnapshot]> {
     return invoke<[DragOutcome, MidiEditorSnapshot]>('midi_drag_to_daw');
   },

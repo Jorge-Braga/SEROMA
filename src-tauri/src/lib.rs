@@ -708,6 +708,15 @@ fn midi_redo(state: State<'_, AppState>) -> AppResult<MidiEditorSnapshot> {
 }
 
 #[tauri::command]
+async fn midi_drag_file_to_daw(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    path: String,
+) -> AppResult<DragOutcome> {
+    dispatch_native_file_drag(app, window, PathBuf::from(path))
+}
+
+#[tauri::command]
 async fn midi_drag_to_daw(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
@@ -721,8 +730,26 @@ async fn midi_drag_to_daw(
         let editor = guard
             .as_mut()
             .ok_or_else(|| AppError::Midi("Nenhum arquivo MIDI aberto".into()))?;
-        let path = editor.stage_export_for_daw(&state.temp_manager)?;
-        (path, editor.snapshot())
+        let snap_before = editor.snapshot();
+        // Se nao houve edicoes e o arquivo original existe, arrasta o original diretamente (0ms, 100% fiel).
+        // Se houve edicoes (dirty), gera arquivo temporario seguro sem tocar no original (DEC-02).
+        if !snap_before.dirty {
+            if let Some(src) = snap_before.document.source_path.as_deref() {
+                let p = PathBuf::from(src);
+                if p.exists() {
+                    (p, snap_before)
+                } else {
+                    let path = editor.stage_export_for_daw(&state.temp_manager)?;
+                    (path, editor.snapshot())
+                }
+            } else {
+                let path = editor.stage_export_for_daw(&state.temp_manager)?;
+                (path, editor.snapshot())
+            }
+        } else {
+            let path = editor.stage_export_for_daw(&state.temp_manager)?;
+            (path, editor.snapshot())
+        }
     };
 
     let outcome = dispatch_native_file_drag(app, window, staged_path)?;
@@ -962,6 +989,7 @@ pub fn run() {
             midi_quantize,
             midi_undo,
             midi_redo,
+            midi_drag_file_to_daw,
             midi_drag_to_daw,
             midi_save_version,
             midi_dismiss_save_offer,

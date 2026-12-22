@@ -523,7 +523,7 @@ export function MidiExplorerView() {
     snapshot,
   ]);
 
-  const handleDragToDaw = async () => {
+  const handleDragToDaw = useCallback(async () => {
     try {
       const [, nextSnap] = await ipcClient.dragMidiToDaw();
       setSnapshot(nextSnap);
@@ -538,7 +538,46 @@ export function MidiExplorerView() {
     } catch (err) {
       showToast({ message: String(err), tone: 'error' });
     }
-  };
+  }, [handleSaveVersion, showToast]);
+
+  // Arraste nativo para a DAW a partir de qualquer linha da lista de MIDIs ou do botao Arrastar DAW (threshold 6px)
+  const startMidiDragListener = useCallback(
+    (event: React.MouseEvent, filePath?: string) => {
+      if (event.button !== 0) return;
+      const startX = event.clientX;
+      const startY = event.clientY;
+      let triggered = false;
+
+      const onMove = (moveEvent: MouseEvent) => {
+        if (triggered) return;
+        const dx = moveEvent.clientX - startX;
+        const dy = moveEvent.clientY - startY;
+        if (Math.hypot(dx, dy) >= 6) {
+          triggered = true;
+          cleanup();
+          const useEditorSession =
+            !filePath ||
+            (snapshot?.dirty && snapshot.document.source_path === filePath);
+          if (useEditorSession) {
+            void handleDragToDaw();
+          } else {
+            void ipcClient.dragMidiFileToDaw(filePath).catch((err) => {
+              showToast({ message: String(err), tone: 'error' });
+            });
+          }
+        }
+      };
+
+      const cleanup = () => {
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', cleanup);
+      };
+
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', cleanup);
+    },
+    [handleDragToDaw, showToast, snapshot],
+  );
 
   const sidebar = (
     <section className="seroma-panel" aria-label="Navegação de raízes e pastas MIDI">
@@ -781,9 +820,11 @@ export function MidiExplorerView() {
                 <div key={grp.primary_path} className="seroma-midi-group">
                   <button
                     type="button"
-                    className="seroma-nav-item"
+                    className="seroma-nav-item seroma-midi-draggable-row"
                     data-active={snapshot?.document.source_path === primary.path}
-                    title={primary.path}
+                    title={`${primary.path} · Arraste direto para a DAW`}
+                    onMouseDown={(e) => startMidiDragListener(e, primary.path)}
+                    onDragStart={(e) => e.preventDefault()}
                     onClick={() => {
                       void handleOpenMidi(primary.path);
                       if (grp.items.length > 1) {
@@ -794,6 +835,7 @@ export function MidiExplorerView() {
                       }
                     }}
                   >
+                    <GripVertical size={11} className="seroma-muted" />
                     <Music2 size={13} />
                     <span className="seroma-truncate">{grp.root_name}</span>
                     {primary.musical_key || primary.bpm ? (
@@ -815,10 +857,14 @@ export function MidiExplorerView() {
                         <button
                           key={item.path}
                           type="button"
-                          className="seroma-nav-item"
+                          className="seroma-nav-item seroma-midi-draggable-row"
                           data-active={snapshot?.document.source_path === item.path}
+                          title={`${item.path} · Arraste direto para a DAW`}
+                          onMouseDown={(e) => startMidiDragListener(e, item.path)}
+                          onDragStart={(e) => e.preventDefault()}
                           onClick={() => void handleOpenMidi(item.path)}
                         >
+                          <GripVertical size={11} className="seroma-muted" />
                           <span className="seroma-truncate">{item.file_name}</span>
                           <span className="mono seroma-muted">{item.version_label}</span>
                         </button>
@@ -845,11 +891,14 @@ export function MidiExplorerView() {
               <button
                 key={item.path}
                 type="button"
-                className="seroma-nav-item"
+                className="seroma-nav-item seroma-midi-draggable-row"
                 data-active={snapshot?.document.source_path === item.path}
-                title={item.path}
+                title={`${item.path} · Arraste direto para a DAW`}
+                onMouseDown={(e) => startMidiDragListener(e, item.path)}
+                onDragStart={(e) => e.preventDefault()}
                 onClick={() => void handleOpenMidi(item.path)}
               >
+                <GripVertical size={11} className="seroma-muted" />
                 <Music2 size={13} />
                 <span className="seroma-truncate">{item.file_name}</span>
                 {item.musical_key || item.bpm ? (
@@ -989,11 +1038,8 @@ export function MidiExplorerView() {
             <IconButton
               variant="midi"
               disabled={!snapshot}
-              onMouseDown={(e) => {
-                if (e.button !== 0) return;
-                e.preventDefault();
-                void handleDragToDaw();
-              }}
+              title="Clique, segure e arraste para a DAW"
+              onMouseDown={(e) => startMidiDragListener(e)}
               onDragStart={(e) => e.preventDefault()}
               label={t.dragDaw}
             >
