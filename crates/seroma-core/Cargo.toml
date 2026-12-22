@@ -1,6 +1,6 @@
 [package]
 name = "seroma-core"
-version = "0.1.0"
+version = "0.1.1"
 description = "Nucleo modular de dominio, audio, MIDI e persistencia do SEROMA"
 authors = ["Proprietario SEROMA"]
 edition = "2021"

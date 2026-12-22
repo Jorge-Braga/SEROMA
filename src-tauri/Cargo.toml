@@ -1,6 +1,6 @@
 [package]
 name = "seroma"
-version = "0.1.0"
+version = "0.1.1"
 description = "SEROMA — Explorador e editor nao destrutivo de samples e arquivos MIDI"
 authors = ["Proprietario SEROMA"]
 edition = "2021"

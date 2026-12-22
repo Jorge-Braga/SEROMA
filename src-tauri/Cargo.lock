@@ -2963,7 +2963,7 @@ dependencies = [
 
 [[package]]
 name = "seroma"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "drag",
  "serde",
@@ -2975,7 +2975,7 @@ dependencies = [
 
 [[package]]
 name = "seroma-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "cpal",

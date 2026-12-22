@@ -1,7 +1,7 @@
 {
   "name": "seroma",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "SEROMA — Explorador e editor não destrutivo de samples e arquivos MIDI",
   "type": "module",
   "scripts": {
